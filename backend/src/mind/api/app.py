@@ -2,8 +2,13 @@
 
 from fastapi import FastAPI
 from pydantic import BaseModel
+from sqlalchemy.orm import Session, sessionmaker
 
+from mind.api.errors import register_exception_handlers
+from mind.api.projects import router as projects_router
+from mind.api.workspaces import router as workspaces_router
 from mind.config import Settings, get_settings
+from mind.repositories.db import create_db_engine, create_session_factory
 
 
 class HealthResponse(BaseModel):
@@ -13,10 +18,23 @@ class HealthResponse(BaseModel):
     environment: str
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    session_factory: sessionmaker[Session] | None = None,
+) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     resolved_settings = settings or get_settings()
     app = FastAPI(title="Mind API", version="0.1.0")
+
+    if session_factory is not None:
+        app.state.session_factory = session_factory
+    else:
+        engine = create_db_engine(resolved_settings.database_url)
+        app.state.session_factory = create_session_factory(engine)
+
+    register_exception_handlers(app)
+    app.include_router(workspaces_router)
+    app.include_router(projects_router)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:
