@@ -11,6 +11,7 @@ dependencies = [
     "langchain-core>=0.3,<2.0",
     "langchain-groq>=0.3,<2.0",
     "langgraph>=0.4,<2.0",
+    "markitdown>=0.1,<1.0",
     "mcp>=1.9,<2.0",
     "networkx>=3.4,<4.0",
     "psycopg[binary]==3.2.6",
@@ -22,9 +23,11 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "deepeval>=2.0,<4.0",
     "mypy==1.15.0",
     "pytest==8.3.5",
     "ruff==0.11.6",
+    "sentry-sdk>=2.0,<3.0",
     "tach>=0.20,<1.0",
 ]
 
@@ -54,5 +57,5 @@ mypy_path = "src"
 packages = ["mind"]
 
 [[tool.mypy.overrides]]
-module = ["networkx", "networkx.*"]
+module = ["networkx", "networkx.*", "markitdown", "markitdown.*"]
 ignore_missing_imports = true
