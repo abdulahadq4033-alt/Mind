@@ -1,8 +1,8 @@
 # 0002: Adopt LangGraph and LangChain Behind the Planning Harness
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-24
-- **Approved by:** pending human review
+- **Approved by:** User (2026-12-24)
 
 ## Context
 Approved decision `A-08` states: *"No Neo4j, Redis, vector DB or LangGraph without demonstrated need."*
