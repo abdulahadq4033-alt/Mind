@@ -4,23 +4,32 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from mind.api.deps import DbSession
 from mind.api.schemas import (
     ContextPackRequest,
     ContextPackResponse,
+    CriticalNodeResponse,
     DriftCheckRequest,
     DriftCheckResponse,
     DriftItemResponse,
+    GraphSummaryResponse,
+    NodeImpactAnalysisResponse,
     TraceabilityItemResponse,
     TraceabilityResponse,
 )
+from mind.services.graph_analysis import GraphAnalysisService
 from mind.services.verification import VerificationService
 
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/projects/{project_id}/verification",
     tags=["verification"],
+)
+
+analysis_router = APIRouter(
+    prefix="/api/v1/workspaces/{workspace_id}/projects/{project_id}/analysis",
+    tags=["analysis"],
 )
 
 
@@ -99,4 +108,61 @@ def build_context_pack(
         edges=pack.edges,
         total_chars=pack.total_chars,
         truncated=pack.truncated,
+    )
+
+
+@analysis_router.get("/summary", response_model=GraphSummaryResponse)
+def get_analysis_summary(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    session: DbSession,
+) -> GraphSummaryResponse:
+    """Run NetworkX structural analysis (cycles, task DAG, components, centrality)."""
+    summary = GraphAnalysisService(session).get_summary(
+        workspace_id=workspace_id,
+        project_id=project_id,
+    )
+    return GraphSummaryResponse(
+        node_count=summary.node_count,
+        edge_count=summary.edge_count,
+        cycles=summary.cycles,
+        task_dag_valid=summary.task_dag_valid,
+        task_cycles=summary.task_cycles,
+        disconnected_components=summary.disconnected_components,
+        critical_nodes=[
+            CriticalNodeResponse(
+                key=c.key,
+                node_type=c.node_type,
+                title=c.title,
+                in_degree=c.in_degree,
+                out_degree=c.out_degree,
+                centrality=c.centrality,
+            )
+            for c in summary.critical_nodes
+        ],
+    )
+
+
+@analysis_router.get("/impact/{node_id}", response_model=NodeImpactAnalysisResponse)
+def get_node_impact_analysis(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    node_id: uuid.UUID,
+    session: DbSession,
+    max_depth: int = Query(default=5, ge=1, le=5),
+) -> NodeImpactAnalysisResponse:
+    """Analyze direct vs. transitive impact, upstream/downstream, and shortest paths."""
+    res = GraphAnalysisService(session).get_node_impact(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        node_id=node_id,
+        max_depth=max_depth,
+    )
+    return NodeImpactAnalysisResponse(
+        seed_key=res.seed_key,
+        direct_affected=res.direct_affected,
+        transitive_affected=res.transitive_affected,
+        upstream_dependencies=res.upstream_dependencies,
+        downstream_dependents=res.downstream_dependents,
+        shortest_paths=res.shortest_paths,
     )

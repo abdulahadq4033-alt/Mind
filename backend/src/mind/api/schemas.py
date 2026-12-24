@@ -281,3 +281,37 @@ class ContextPackResponse(BaseModel):
     edges: list[dict[str, str]]
     total_chars: int
     truncated: bool
+
+
+class CriticalNodeResponse(BaseModel):
+    """Node ranked by NetworkX centrality and degree."""
+
+    key: str
+    node_type: str
+    title: str
+    in_degree: int
+    out_degree: int
+    centrality: float
+
+
+class GraphSummaryResponse(BaseModel):
+    """Project-wide NetworkX structural analysis summary."""
+
+    node_count: int
+    edge_count: int
+    cycles: list[list[str]]
+    task_dag_valid: bool
+    task_cycles: list[list[str]]
+    disconnected_components: list[list[str]]
+    critical_nodes: list[CriticalNodeResponse]
+
+
+class NodeImpactAnalysisResponse(BaseModel):
+    """Direct vs. transitive impact, upstream/downstream, and shortest paths."""
+
+    seed_key: str
+    direct_affected: list[str]
+    transitive_affected: list[str]
+    upstream_dependencies: list[str]
+    downstream_dependents: list[str]
+    shortest_paths: dict[str, list[str]]
