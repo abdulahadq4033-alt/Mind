@@ -23,6 +23,7 @@ This is the single place for decision status. New decisions get `NNNN-title.md` 
 | P-003 | Node, edge, data model and MCP contracts as drafted | Need review |
 | P-004 | All approved-state changes go through proposals | One audit path |
 | P-005 | One active agent per branch | Safe handoff |
+| 0002 | Adopt LangGraph + LangChain behind Planning Harness ([0002](0002-langgraph-planning-orchestrator.md)) | Amends A-08 for stateful resumable planning workflows |
 
 ## Assumptions
 Single user, local only; small graphs (hundreds of nodes); Windows with Docker available.
