@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 
 from mind.domain.errors import ValidationFailedError
 from mind.inference.port import InferenceMetrics, TaskType, extract_json_object
+from mind.inference.prompts import PROMPT_VERSION, get_module_prompt
 from mind.inference.routing import StaticRouter
 
 logger = logging.getLogger("mind.inference")
@@ -30,13 +31,13 @@ class InferencePipeline:
         task_type: TaskType,
         output_schema: type[T],
         input_data: dict[str, Any],
-        prompt_version: str = "v1",
+        prompt_version: str = PROMPT_VERSION,
     ) -> tuple[T, InferenceMetrics]:
         """Generate and validate structured output against output_schema."""
         route = self._router.resolve(task_type)
         schema_json = json.dumps(output_schema.model_json_schema())
         system_prompt = (
-            f"You are Mind's {task_type.value} planning assistant ({prompt_version}). "
+            f"{get_module_prompt(task_type)} "
             f"Return ONLY valid JSON matching this JSON Schema: {schema_json}"
         )
         user_prompt = json.dumps(input_data)
