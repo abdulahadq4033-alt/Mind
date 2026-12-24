@@ -9,6 +9,7 @@ from mind.api.graph import router as graph_router
 from mind.api.planning import router as planning_router
 from mind.api.projects import router as projects_router
 from mind.api.proposals import router as proposals_router
+from mind.api.verification import router as verification_router
 from mind.api.workspaces import router as workspaces_router
 from mind.config import Settings, get_settings
 from mind.inference.adapters import build_configured_providers
@@ -49,6 +50,7 @@ def create_app(
     app.include_router(graph_router)
     app.include_router(proposals_router)
     app.include_router(planning_router)
+    app.include_router(verification_router)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:

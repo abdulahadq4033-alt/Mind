@@ -225,3 +225,59 @@ class PlanningDraftResponse(BaseModel):
 
     proposal: ProposalResponse
     metrics: InferenceMetricsResponse
+
+
+class TraceabilityItemResponse(BaseModel):
+    """A task reachable from a requirement node."""
+
+    task_key: str
+    task_title: str
+    task_status: str
+    distance: int
+    path: list[str]
+
+
+class TraceabilityResponse(BaseModel):
+    """Requirement-to-task traceability response."""
+
+    requirement_key: str
+    tasks: list[TraceabilityItemResponse]
+
+
+class DriftCheckRequest(BaseModel):
+    """Request to compare approved graph nodes against OpenAPI paths and DB schema."""
+
+    openapi_paths: dict[str, dict[str, Any]] | None = None
+    check_db_schema: bool = True
+
+
+class DriftItemResponse(BaseModel):
+    """Single detected API or schema discrepancy."""
+
+    kind: str
+    node_key: str | None
+    target: str
+    detail: str
+
+
+class DriftCheckResponse(BaseModel):
+    """List of detected drift items."""
+
+    items: list[DriftItemResponse]
+
+
+class ContextPackRequest(BaseModel):
+    """Request to build a budgeted context pack around seed node keys."""
+
+    seed_keys: list[str] = Field(min_length=1, max_length=20)
+    max_nodes: int = Field(default=20, ge=1, le=200)
+    max_chars: int = Field(default=4000, ge=100, le=50000)
+
+
+class ContextPackResponse(BaseModel):
+    """Budgeted subgraph package."""
+
+    nodes: list[dict[str, Any]]
+    edges: list[dict[str, str]]
+    total_chars: int
+    truncated: bool
