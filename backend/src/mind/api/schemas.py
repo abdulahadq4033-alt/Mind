@@ -252,6 +252,12 @@ class DriftCheckRequest(BaseModel):
     check_db_schema: bool = True
 
 
+class CodebaseDriftRequest(BaseModel):
+    """Request to compare approved component nodes against a Python package."""
+
+    package_name: str = Field(min_length=1, max_length=120)
+
+
 class DriftItemResponse(BaseModel):
     """Single detected API or schema discrepancy."""
 

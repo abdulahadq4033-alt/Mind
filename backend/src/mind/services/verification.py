@@ -8,6 +8,10 @@ from typing import Any
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
+from mind.codebase.python_analyzer import (
+    analyze_python_package,
+    detect_codebase_drift,
+)
 from mind.domain.errors import NotFoundError
 from mind.domain.graph import NodeType
 from mind.domain.proposals import NodeState
@@ -130,4 +134,21 @@ class VerificationService:
             edges=edges,
             max_nodes=max_nodes,
             max_chars=max_chars,
+        )
+
+    def check_codebase_drift(
+        self,
+        *,
+        workspace_id: uuid.UUID,
+        project_id: uuid.UUID,
+        package_name: str,
+    ) -> list[DriftItem]:
+        """Compare approved component nodes/edges against live Python imports via Grimp."""
+        self._require_project(workspace_id=workspace_id, project_id=project_id)
+        nodes_by_key, edges, _ = self._load_graph(project_id)
+        codebase = analyze_python_package(package_name)
+        return detect_codebase_drift(
+            nodes_by_key=nodes_by_key,
+            edges=edges,
+            codebase=codebase,
         )

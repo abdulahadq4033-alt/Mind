@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query
 
 from mind.api.deps import DbSession
 from mind.api.schemas import (
+    CodebaseDriftRequest,
     ContextPackRequest,
     ContextPackResponse,
     CriticalNodeResponse,
@@ -74,6 +75,32 @@ def check_drift(
         project_id=project_id,
         openapi_paths=payload.openapi_paths,
         check_db_schema=payload.check_db_schema,
+    )
+    return DriftCheckResponse(
+        items=[
+            DriftItemResponse(
+                kind=i.kind,
+                node_key=i.node_key,
+                target=i.target,
+                detail=i.detail,
+            )
+            for i in items
+        ]
+    )
+
+
+@router.post("/codebase-drift", response_model=DriftCheckResponse)
+def check_codebase_drift(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    payload: CodebaseDriftRequest,
+    session: DbSession,
+) -> DriftCheckResponse:
+    """Detect Python module/import drift against approved component nodes via Grimp."""
+    items = VerificationService(session).check_codebase_drift(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        package_name=payload.package_name,
     )
     return DriftCheckResponse(
         items=[
