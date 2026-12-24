@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: mind-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MIND_POSTGRES_PORT:-5433}:5432"
+    environment:
+      POSTGRES_USER: ${MIND_POSTGRES_USER:-mind}
+      POSTGRES_PASSWORD: ${MIND_POSTGRES_PASSWORD:-mind_dev_password}
+      POSTGRES_DB: ${MIND_POSTGRES_DB:-mind}
+      MIND_POSTGRES_TEST_DB: ${MIND_POSTGRES_TEST_DB:-mind_test}
+    volumes:
+      - mind_pgdata:/var/lib/postgresql/data
+      - ./docker/init-test-db.sh:/docker-entrypoint-initdb.d/init-test-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${MIND_POSTGRES_USER:-mind} -d ${MIND_POSTGRES_DB:-mind}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  mind_pgdata:
