@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     test_database_url: str = Field(
         default="postgresql+psycopg://mind:mind_dev_password@127.0.0.1:5433/mind_test"
     )
+    mcp_allowed_project_ids: str = Field(default="")
+
+    def allowed_project_id_set(self) -> set[str]:
+        """Return configured MCP project allow-list as normalized UUID strings."""
+        return {item.strip() for item in self.mcp_allowed_project_ids.split(",") if item.strip()}
 
 
 def get_settings() -> Settings:

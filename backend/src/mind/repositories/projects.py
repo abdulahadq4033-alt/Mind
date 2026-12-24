@@ -31,6 +31,10 @@ class ProjectRepository:
         )
         return self._session.scalar(stmt)
 
+    def get_by_id_unscoped(self, project_id: uuid.UUID) -> Project | None:
+        """Fetch a project by primary key (for MCP allow-list resolution only)."""
+        return self._session.get(Project, project_id)
+
     def get_by_id_for_update(
         self, *, workspace_id: uuid.UUID, project_id: uuid.UUID
     ) -> Project | None:

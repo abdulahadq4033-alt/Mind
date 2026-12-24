@@ -16,6 +16,7 @@ from mind.domain.errors import (
     ValidationFailedError,
 )
 from mind.domain.graph import NodeStatus, NodeType, validate_node_data, validate_node_status
+from mind.domain.impact import ImpactResult, compute_impact, seed_keys_from_operations
 from mind.domain.proposals import (
     ActorType,
     ApprovalDecision,
@@ -472,3 +473,67 @@ class ProposalService:
             cursor=cursor,
             node_type=NodeType.DECISION.value,
         )
+
+    def check_architecture_impact(
+        self,
+        *,
+        workspace_id: uuid.UUID,
+        project_id: uuid.UUID,
+        base_revision: int,
+        node_ids: list[uuid.UUID] | None = None,
+        operations: list[ProposalOperation] | None = None,
+    ) -> tuple[ImpactResult, int, dict[str, uuid.UUID]]:
+        """Preview deterministic impact for existing node_ids or proposed operations."""
+        project = self._require_project(workspace_id=workspace_id, project_id=project_id)
+        if base_revision != project.current_revision:
+            raise StaleRevisionError(
+                "base_revision does not match current project revision.",
+                details={
+                    "base_revision": base_revision,
+                    "current_revision": project.current_revision,
+                },
+            )
+        if (node_ids is None) == (operations is None):
+            raise ValidationFailedError("Provide exactly one of node_ids or operations.")
+
+        existing_nodes, existing_edges, key_by_id = self._load_graph_state(project_id)
+        id_by_key = {key: nid for nid, key in key_by_id.items()}
+
+        if node_ids is not None:
+            if not node_ids:
+                raise ValidationFailedError("node_ids must not be empty.")
+            seed_keys: list[str] = []
+            for nid in node_ids:
+                key = key_by_id.get(nid)
+                if key is None:
+                    raise NotFoundError(
+                        "Node not found in project.",
+                        details={"node_id": str(nid), "project_id": str(project_id)},
+                    )
+                seed_keys.append(key)
+            result = compute_impact(
+                seed_keys=seed_keys,
+                valid_node_keys=set(existing_nodes.keys()),
+                edges=existing_edges,
+                max_depth=5,
+            )
+            return result, project.current_revision, id_by_key
+
+        assert operations is not None
+        validate_operations_against_graph(
+            operations,
+            existing_nodes=existing_nodes,
+            existing_edges=existing_edges,
+            actor=ActorType.AGENT,
+        )
+        valid_keys = set(existing_nodes.keys()) | set(seed_keys_from_operations(operations))
+        seed_keys = [k for k in seed_keys_from_operations(operations) if k in existing_nodes]
+        if not seed_keys:
+            return ImpactResult(items=[], truncated=False), project.current_revision, id_by_key
+        result = compute_impact(
+            seed_keys=seed_keys,
+            valid_node_keys=valid_keys,
+            edges=existing_edges,
+            max_depth=5,
+        )
+        return result, project.current_revision, id_by_key
