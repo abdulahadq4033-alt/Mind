@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -65,4 +66,46 @@ class ProjectListResponse(BaseModel):
     """Paginated list of projects."""
 
     items: list[ProjectResponse]
+    next_cursor: str | None = None
+
+
+class NodeResponse(BaseModel):
+    """Serialized graph node."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    key: str
+    type: str
+    title: str
+    data: dict[str, Any]
+    status: str
+    provenance: str
+
+
+class NodeListResponse(BaseModel):
+    """Paginated list of graph nodes."""
+
+    items: list[NodeResponse]
+    next_cursor: str | None = None
+
+
+class EdgeResponse(BaseModel):
+    """Serialized graph edge."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    source_id: uuid.UUID
+    target_id: uuid.UUID
+    type: str
+    provenance: str
+
+
+class EdgeListResponse(BaseModel):
+    """Paginated list of graph edges."""
+
+    items: list[EdgeResponse]
     next_cursor: str | None = None

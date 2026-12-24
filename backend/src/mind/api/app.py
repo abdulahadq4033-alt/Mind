@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
 from mind.api.errors import register_exception_handlers
+from mind.api.graph import router as graph_router
 from mind.api.projects import router as projects_router
 from mind.api.workspaces import router as workspaces_router
 from mind.config import Settings, get_settings
@@ -35,6 +36,7 @@ def create_app(
     register_exception_handlers(app)
     app.include_router(workspaces_router)
     app.include_router(projects_router)
+    app.include_router(graph_router)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:
