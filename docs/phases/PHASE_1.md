@@ -15,9 +15,9 @@ Skeleton and tooling; database and first migration; workspaces and projects; nod
 Running API, migrations, OpenAPI, tests, setup instructions.
 
 ## Exit gate
-- [ ] Phase 0 sample project loads through the API.
-- [ ] Approval creates a revision atomically; rejection changes nothing.
-- [ ] Stale proposals are rejected.
-- [ ] Cross-workspace access tests pass.
+- [x] Phase 0 sample project loads through the API.
+- [x] Approval creates a revision atomically; rejection changes nothing.
+- [x] Stale proposals are rejected.
+- [x] Cross-workspace access tests pass.
 - [ ] Clean-machine setup works from the docs.
 - [ ] If P-001 accepted: scenarios return expected nodes.
