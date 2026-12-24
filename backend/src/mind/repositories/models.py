@@ -1,0 +1,231 @@
+"""SQLAlchemy 2 ORM models matching docs/architecture/DATA_MODEL.md."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from mind.repositories.db import Base
+
+
+class Workspace(Base):
+    """Top-level isolation boundary for projects."""
+
+    __tablename__ = "workspaces"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class Project(Base):
+    """A project belonging to a workspace, tracking its current approved revision."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    current_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class Node(Base):
+    """Typed node in the Project Context Graph."""
+
+    __tablename__ = "nodes"
+    __table_args__ = (
+        UniqueConstraint("project_id", "key", name="uq_nodes_project_key"),
+        UniqueConstraint("project_id", "id", name="uq_nodes_project_id"),
+        CheckConstraint(
+            "provenance IN ('human', 'model', 'imported')",
+            name="ck_nodes_provenance",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    key: Mapped[str] = mapped_column(String(120), nullable=False)
+    type: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(64), nullable=False, default="active")
+    provenance: Mapped[str] = mapped_column(String(32), nullable=False, default="human")
+
+
+class Edge(Base):
+    """Directed typed edge between two nodes in the same project."""
+
+    __tablename__ = "edges"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["project_id", "source_id"],
+            ["nodes.project_id", "nodes.id"],
+            name="fk_edges_source_in_project",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["project_id", "target_id"],
+            ["nodes.project_id", "nodes.id"],
+            name="fk_edges_target_in_project",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("source_id <> target_id", name="ck_edges_no_self_edge"),
+        UniqueConstraint(
+            "project_id",
+            "source_id",
+            "target_id",
+            "type",
+            name="uq_edges_unique_link",
+        ),
+        CheckConstraint(
+            "provenance IN ('human', 'model', 'imported')",
+            name="ck_edges_provenance",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    target_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    type: Mapped[str] = mapped_column(String(64), nullable=False)
+    provenance: Mapped[str] = mapped_column(String(32), nullable=False, default="human")
+
+
+class ChangeProposal(Base):
+    """Proposed graph mutation awaiting human approval."""
+
+    __tablename__ = "change_proposals"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "idempotency_key",
+            name="uq_change_proposals_project_idempotency",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'stale')",
+            name="ck_change_proposals_status",
+        ),
+        CheckConstraint(
+            "actor IN ('human', 'agent', 'model')",
+            name="ck_change_proposals_actor",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    base_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    operations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    actor: Mapped[str] = mapped_column(String(32), nullable=False, default="human")
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class Revision(Base):
+    """Immutable snapshot of approved project graph state."""
+
+    __tablename__ = "revisions"
+    __table_args__ = (UniqueConstraint("project_id", "number", name="uq_revisions_project_number"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("change_proposals.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class Approval(Base):
+    """Human approval or rejection record for a change proposal."""
+
+    __tablename__ = "approvals"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IN ('approved', 'rejected')",
+            name="ck_approvals_decision",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    proposal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("change_proposals.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    decided_by: Mapped[str] = mapped_column(String(120), nullable=False)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class ImplementationReport(Base):
+    """Agent implementation report attached to a task node."""
+
+    __tablename__ = "implementation_reports"
+    __table_args__ = (
+        UniqueConstraint(
+            "task_node_id",
+            "idempotency_key",
+            name="uq_impl_reports_task_idempotency",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_node_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("nodes.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    tests: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    files: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    deviations: Mapped[str | None] = mapped_column(Text, nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)

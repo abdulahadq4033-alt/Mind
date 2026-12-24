@@ -34,4 +34,11 @@ docker compose up -d --wait postgres
 
 Runs `postgres:17` on `127.0.0.1:5433` with `mind` and `mind_test` databases.
 
-## Migrate (pending T1-002 Alembic setup)
+## Migrate (verified)
+
+```powershell
+cd backend
+uv run --offline alembic upgrade head
+uv run --offline alembic downgrade base
+uv run --offline alembic upgrade head
+```
