@@ -16,6 +16,43 @@ class EdgeRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
+    def list_all(self, *, project_id: uuid.UUID) -> list[Edge]:
+        """Return all edges in a project ordered deterministically."""
+        stmt = (
+            select(Edge)
+            .where(Edge.project_id == project_id)
+            .order_by(Edge.type, Edge.source_id, Edge.target_id)
+        )
+        return list(self._session.scalars(stmt))
+
+    def get_by_endpoints(
+        self,
+        *,
+        project_id: uuid.UUID,
+        source_id: uuid.UUID,
+        target_id: uuid.UUID,
+        edge_type: str,
+    ) -> Edge | None:
+        """Fetch a specific directed edge inside a project."""
+        stmt = select(Edge).where(
+            Edge.project_id == project_id,
+            Edge.source_id == source_id,
+            Edge.target_id == target_id,
+            Edge.type == edge_type,
+        )
+        return self._session.scalar(stmt)
+
+    def add(self, edge: Edge) -> Edge:
+        """Stage a new edge in the current transaction."""
+        self._session.add(edge)
+        self._session.flush()
+        return edge
+
+    def delete(self, edge: Edge) -> None:
+        """Remove an edge in the current transaction."""
+        self._session.delete(edge)
+        self._session.flush()
+
     def list_page(
         self,
         *,

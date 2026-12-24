@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from mind.api.errors import register_exception_handlers
 from mind.api.graph import router as graph_router
 from mind.api.projects import router as projects_router
+from mind.api.proposals import router as proposals_router
 from mind.api.workspaces import router as workspaces_router
 from mind.config import Settings, get_settings
 from mind.repositories.db import create_db_engine, create_session_factory
@@ -37,6 +38,7 @@ def create_app(
     app.include_router(workspaces_router)
     app.include_router(projects_router)
     app.include_router(graph_router)
+    app.include_router(proposals_router)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:

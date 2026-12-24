@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from mind.domain.errors import ValidationFailedError
+from mind.domain.proposals import ActorType, ProposalOperation
 
 
 def parse_cursor(cursor: str | None) -> uuid.UUID | None:
@@ -109,3 +111,90 @@ class EdgeListResponse(BaseModel):
 
     items: list[EdgeResponse]
     next_cursor: str | None = None
+
+
+class ProposalCreate(BaseModel):
+    """Payload to create a graph change proposal."""
+
+    base_revision: int = Field(ge=0)
+    operations: list[ProposalOperation] = Field(min_length=1)
+    rationale: str = Field(min_length=1)
+    actor: ActorType = ActorType.HUMAN
+    idempotency_key: str = Field(min_length=1, max_length=200)
+
+
+class ProposalResponse(BaseModel):
+    """Serialized change proposal."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    base_revision: int
+    operations: list[dict[str, Any]]
+    rationale: str
+    status: str
+    actor: str
+    idempotency_key: str
+
+
+class ProposalListResponse(BaseModel):
+    """Paginated list of change proposals."""
+
+    items: list[ProposalResponse]
+    next_cursor: str | None = None
+
+
+class DecisionActionRequest(BaseModel):
+    """Payload to approve or reject a change proposal."""
+
+    decided_by: str = Field(min_length=1, max_length=120)
+    comment: str | None = None
+
+
+class ApprovalResponse(BaseModel):
+    """Serialized approval or rejection record."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    proposal_id: uuid.UUID
+    decision: str
+    decided_by: str
+    comment: str | None
+    decided_at: datetime
+
+
+class RevisionResponse(BaseModel):
+    """Serialized immutable revision snapshot."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    number: int
+    proposal_id: uuid.UUID | None
+    snapshot: dict[str, Any]
+    created_at: datetime
+
+
+class RevisionListResponse(BaseModel):
+    """Paginated list of revisions."""
+
+    items: list[RevisionResponse]
+    next_cursor: str | None = None
+
+
+class ApprovalResultResponse(BaseModel):
+    """Response returned when a proposal is approved."""
+
+    proposal: ProposalResponse
+    approval: ApprovalResponse
+    revision: RevisionResponse
+
+
+class RejectionResultResponse(BaseModel):
+    """Response returned when a proposal is rejected."""
+
+    proposal: ProposalResponse
+    approval: ApprovalResponse

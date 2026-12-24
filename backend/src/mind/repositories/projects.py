@@ -31,6 +31,20 @@ class ProjectRepository:
         )
         return self._session.scalar(stmt)
 
+    def get_by_id_for_update(
+        self, *, workspace_id: uuid.UUID, project_id: uuid.UUID
+    ) -> Project | None:
+        """Fetch and lock a project row for update within a transaction."""
+        stmt = (
+            select(Project)
+            .where(
+                Project.id == project_id,
+                Project.workspace_id == workspace_id,
+            )
+            .with_for_update()
+        )
+        return self._session.scalar(stmt)
+
     def list_page(
         self,
         *,
