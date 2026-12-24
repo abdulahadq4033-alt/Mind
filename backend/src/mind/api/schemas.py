@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mind.domain.errors import ValidationFailedError
 from mind.domain.proposals import ActorType, ProposalOperation
 from mind.inference.port import TaskType
+from mind.planning.capabilities import CapabilityName
 
 
 def parse_cursor(cursor: str | None) -> uuid.UUID | None:
@@ -315,3 +316,36 @@ class NodeImpactAnalysisResponse(BaseModel):
     upstream_dependencies: list[str]
     downstream_dependents: list[str]
     shortest_paths: dict[str, list[str]]
+
+
+class PlanningSessionCreateRequest(BaseModel):
+    """Request to create and execute a Planning Agent session."""
+
+    objective: str = Field(min_length=1, max_length=4000)
+    requested_capabilities: list[CapabilityName] | None = None
+
+
+class PlanningSessionResponse(BaseModel):
+    """Serialized Planning Agent session with execution metadata."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    objective: str
+    status: str
+    base_revision: int
+    selected_capabilities: list[str]
+    completed_capabilities: list[str]
+    execution_log: list[dict[str, Any]]
+    proposal_id: uuid.UUID | None
+    error_message: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PlanningSessionListResponse(BaseModel):
+    """Paginated list of planning sessions."""
+
+    items: list[PlanningSessionResponse]
+    next_cursor: str | None = None

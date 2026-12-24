@@ -1,0 +1,29 @@
+[
+  {
+    "id": "harness-select-full-blueprint",
+    "objective": "Design a full blueprint with database, api, auth, and risk analysis",
+    "expected_order": [
+      "requirements_analysis",
+      "feature_decomposition",
+      "architecture_design",
+      "database_design",
+      "api_design",
+      "auth_security_planning",
+      "implementation_planning",
+      "risk_analysis"
+    ]
+  },
+  {
+    "id": "harness-select-core-with-deps",
+    "objective": "Design REST API endpoints for library",
+    "expected_order": [
+      "requirements_analysis",
+      "feature_decomposition",
+      "architecture_design",
+      "database_design",
+      "api_design",
+      "auth_security_planning",
+      "implementation_planning"
+    ]
+  }
+]
