@@ -1,0 +1,78 @@
+source_roots = [
+    "src",
+]
+exact = true
+
+[[modules]]
+path = "mind.config"
+depends_on = []
+
+[[modules]]
+path = "mind.domain"
+depends_on = []
+
+[[modules]]
+path = "mind.codebase"
+depends_on = [
+    "mind.domain",
+]
+
+[[modules]]
+path = "mind.repositories"
+depends_on = [
+    "mind.config",
+]
+
+[[modules]]
+path = "mind.inference"
+depends_on = [
+    "mind.config",
+    "mind.domain",
+]
+
+[[modules]]
+path = "mind.planning"
+depends_on = [
+    "mind.domain",
+    "mind.inference",
+    "mind.repositories",
+    "mind.services",
+]
+
+[[modules]]
+path = "mind.services"
+depends_on = [
+    "mind.codebase",
+    "mind.domain",
+    "mind.inference",
+    "mind.planning",
+    "mind.repositories",
+]
+
+[[modules]]
+path = "mind.api"
+depends_on = [
+    "mind.config",
+    "mind.domain",
+    "mind.inference",
+    "mind.planning",
+    "mind.repositories",
+    "mind.services",
+]
+
+[[modules]]
+path = "mind.mcp"
+depends_on = [
+    "mind.config",
+    "mind.domain",
+    "mind.repositories",
+    "mind.services",
+]
+
+[[modules]]
+path = "mind.cli"
+depends_on = [
+    "mind.domain",
+    "mind.repositories",
+    "mind.services",
+]

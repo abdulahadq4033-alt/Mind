@@ -14,6 +14,8 @@ from mind.domain.errors import (
     InvalidStateError,
     MindError,
     NotFoundError,
+    ProviderError,
+    RateLimitError,
     StaleRevisionError,
     ValidationFailedError,
 )
@@ -25,6 +27,8 @@ _STATUS_MAP: dict[type[MindError], int] = {
     InvalidStateError: status.HTTP_409_CONFLICT,
     ConflictError: status.HTTP_409_CONFLICT,
     ForbiddenError: status.HTTP_403_FORBIDDEN,
+    ProviderError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    RateLimitError: status.HTTP_429_TOO_MANY_REQUESTS,
 }
 
 

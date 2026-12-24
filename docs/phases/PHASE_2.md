@@ -11,7 +11,7 @@ The five tools in [MCP_TOOL_SPECIFICATIONS](../mcp/MCP_TOOL_SPECIFICATIONS.md), 
 MCP server, contract tests, connection notes for both agents.
 
 ## Exit gate
-- [ ] Contract tests cover success and each error.
-- [ ] No MCP handler contains SQL or business rules.
-- [ ] No tool can approve.
-- [ ] One agent finishes a task the other started.
+- [x] Contract tests cover success and each error.
+- [x] No MCP handler contains SQL or business rules.
+- [x] No tool can approve.
+- [x] One agent finishes a task the other started.

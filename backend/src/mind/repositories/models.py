@@ -229,3 +229,48 @@ class ImplementationReport(Base):
     files: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     deviations: Mapped[str | None] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class PlanningSession(Base):
+    """Persisted planning agent session supporting checkpointing and resume."""
+
+    __tablename__ = "planning_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'completed', 'failed')",
+            name="ck_planning_sessions_status",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    objective: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    base_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    selected_capabilities: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    completed_capabilities: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    draft_operations: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    execution_log: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("change_proposals.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )

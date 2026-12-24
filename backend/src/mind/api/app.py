@@ -6,9 +6,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from mind.api.errors import register_exception_handlers
 from mind.api.graph import router as graph_router
+from mind.api.planning import router as planning_router
 from mind.api.projects import router as projects_router
+from mind.api.proposals import router as proposals_router
+from mind.api.verification import analysis_router
+from mind.api.verification import router as verification_router
 from mind.api.workspaces import router as workspaces_router
 from mind.config import Settings, get_settings
+from mind.inference.adapters import build_configured_providers
+from mind.inference.routing import StaticRouter
 from mind.repositories.db import create_db_engine, create_session_factory
 
 
@@ -22,6 +28,7 @@ class HealthResponse(BaseModel):
 def create_app(
     settings: Settings | None = None,
     session_factory: sessionmaker[Session] | None = None,
+    inference_router: StaticRouter | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     resolved_settings = settings or get_settings()
@@ -33,10 +40,19 @@ def create_app(
         engine = create_db_engine(resolved_settings.database_url)
         app.state.session_factory = create_session_factory(engine)
 
+    app.state.inference_router = inference_router or StaticRouter(
+        settings=resolved_settings,
+        providers=build_configured_providers(resolved_settings),
+    )
+
     register_exception_handlers(app)
     app.include_router(workspaces_router)
     app.include_router(projects_router)
     app.include_router(graph_router)
+    app.include_router(proposals_router)
+    app.include_router(planning_router)
+    app.include_router(verification_router)
+    app.include_router(analysis_router)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:

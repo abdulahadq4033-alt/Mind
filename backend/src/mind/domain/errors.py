@@ -58,3 +58,15 @@ class ForbiddenError(MindError):
     """Actor is not permitted to perform the requested action."""
 
     code = "forbidden"
+
+
+class ProviderError(MindError):
+    """External or local inference provider failed or is unconfigured."""
+
+    code = "provider_unavailable"
+
+
+class RateLimitError(ProviderError):
+    """Inference provider returned HTTP 429 rate limit."""
+
+    code = "rate_limited"

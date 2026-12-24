@@ -1,0 +1,90 @@
+[
+  {
+    "id": "eval-req-01",
+    "task_type": "requirements",
+    "prompt": "Add a requirement for 24-hour booking cancellation limit in the library app.",
+    "expected_node_type": "requirement",
+    "existing_nodes": [
+      {"key": "REQ-3", "type": "requirement", "title": "Cancel booking", "data": {}, "status": "active", "provenance": "human"}
+    ],
+    "existing_edges": []
+  },
+  {
+    "id": "eval-arch-01",
+    "task_type": "system_architecture",
+    "prompt": "Add a rate-limiter component for login.",
+    "expected_node_type": "component",
+    "existing_nodes": [
+      {"key": "COMP-AUTH", "type": "component", "title": "auth", "data": {}, "status": "active", "provenance": "human"}
+    ],
+    "existing_edges": []
+  },
+  {
+    "id": "eval-db-01",
+    "task_type": "database",
+    "prompt": "Add a fine data entity linked to booking.",
+    "expected_node_type": "data_entity",
+    "existing_nodes": [
+      {"key": "ENT-BOOKING", "type": "data_entity", "title": "booking", "data": {"fields": ["id: int"]}, "status": "active", "provenance": "human"}
+    ],
+    "existing_edges": []
+  },
+  {
+    "id": "eval-api-01",
+    "task_type": "api",
+    "prompt": "Add GET /bookings/{id} API contract.",
+    "expected_node_type": "api_contract",
+    "existing_nodes": [
+      {"key": "ENT-BOOKING", "type": "data_entity", "title": "booking", "data": {"fields": ["id: int"]}, "status": "active", "provenance": "human"}
+    ],
+    "existing_edges": []
+  },
+  {
+    "id": "eval-sec-01",
+    "task_type": "security",
+    "prompt": "Add an auth_rule requiring librarian role for copy inventory changes.",
+    "expected_node_type": "auth_rule",
+    "existing_nodes": [
+      {"key": "COMP-BOOKING", "type": "component", "title": "booking", "data": {}, "status": "active", "provenance": "human"}
+    ],
+    "existing_edges": []
+  },
+  {
+    "id": "eval-ux-01",
+    "task_type": "frontend_ux",
+    "prompt": "Add a bookings list UI view at /bookings.",
+    "expected_node_type": "ui_view",
+    "existing_nodes": [
+      {"key": "API-BOOK", "type": "api_contract", "title": "POST /bookings", "data": {"method": "POST", "path": "/bookings"}, "status": "active", "provenance": "human"}
+    ],
+    "existing_edges": []
+  },
+  {
+    "id": "eval-infra-01",
+    "task_type": "infrastructure",
+    "prompt": "Add PostgreSQL 17 infrastructure node for Mind.",
+    "expected_node_type": "infrastructure",
+    "existing_nodes": [],
+    "existing_edges": []
+  },
+  {
+    "id": "eval-task-01",
+    "task_type": "task_planning",
+    "prompt": "Add an implementation task for GET /bookings/{id}.",
+    "expected_node_type": "task",
+    "existing_nodes": [
+      {"key": "API-BOOK", "type": "api_contract", "title": "POST /bookings", "data": {}, "status": "active", "provenance": "human"}
+    ],
+    "existing_edges": []
+  },
+  {
+    "id": "eval-val-01",
+    "task_type": "validation",
+    "prompt": "Record a decision node recommending UUID primary keys for members.",
+    "expected_node_type": "decision",
+    "existing_nodes": [
+      {"key": "ENT-MEMBER", "type": "data_entity", "title": "member", "data": {}, "status": "active", "provenance": "human"}
+    ],
+    "existing_edges": []
+  }
+]

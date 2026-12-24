@@ -26,7 +26,14 @@ cd backend
 uv run uvicorn mind.api.app:app --reload --host 127.0.0.1 --port 8000
 ```
 
-## Start database (verified)
+## Start Mind stdio MCP server
+
+```powershell
+cd backend
+uv run --offline python -m mind.mcp.server
+```
+
+## Database (verified)
 
 ```powershell
 docker compose up -d --wait postgres

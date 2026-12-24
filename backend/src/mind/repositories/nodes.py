@@ -26,6 +26,17 @@ class NodeRepository:
         stmt = select(Node).where(Node.project_id == project_id, Node.key == key)
         return self._session.scalar(stmt)
 
+    def list_all(self, *, project_id: uuid.UUID) -> list[Node]:
+        """Return all nodes in a project ordered deterministically by key."""
+        stmt = select(Node).where(Node.project_id == project_id).order_by(Node.key)
+        return list(self._session.scalars(stmt))
+
+    def add(self, node: Node) -> Node:
+        """Stage a new node in the current transaction."""
+        self._session.add(node)
+        self._session.flush()
+        return node
+
     def list_page(
         self,
         *,
