@@ -14,12 +14,12 @@ This is the single place for decision status. New decisions get `NNNN-title.md` 
 | A-07 | Phases 0 to 5 as listed |
 | A-08 | No Neo4j, Redis, vector DB or LangGraph without demonstrated need |
 | A-09 | Human approval for architecture changes, scope expansion and commits |
+| P-001 | Accepted (2026-12-24): Basic impact traversal and report storage in Phase 1/2 |
+| P-002 | Accepted (2026-12-24): Minimal human approval CLI before Phase 3 UI |
 
 ## Proposed (not approved)
 | ID | Proposal | Reason |
 |---|---|---|
-| P-001 | Basic impact traversal and report storage in Phase 1 | Phase 2 tools depend on them; Phase 5 keeps the advanced work |
-| P-002 | Minimal human approval CLI before Phase 2 exit | Proposals arrive before the Phase 3 UI |
 | P-003 | Node, edge, data model and MCP contracts as drafted | Need review |
 | P-004 | All approved-state changes go through proposals | One audit path |
 | P-005 | One active agent per branch | Safe handoff |
