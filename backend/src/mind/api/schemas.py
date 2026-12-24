@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mind.domain.errors import ValidationFailedError
 from mind.domain.proposals import ActorType, ProposalOperation
+from mind.inference.port import TaskType
 
 
 def parse_cursor(cursor: str | None) -> uuid.UUID | None:
@@ -198,3 +199,29 @@ class RejectionResultResponse(BaseModel):
 
     proposal: ProposalResponse
     approval: ApprovalResponse
+
+
+class PlanningDraftRequest(BaseModel):
+    """Request to draft a change proposal using the configured inference pipeline."""
+
+    task_type: TaskType
+    prompt: str = Field(min_length=1, max_length=4000)
+    idempotency_key: str = Field(min_length=1, max_length=200)
+
+
+class InferenceMetricsResponse(BaseModel):
+    """Telemetry returned alongside a drafted proposal."""
+
+    model: str
+    prompt_version: str
+    input_tokens: int
+    output_tokens: int
+    latency_ms: int
+    repaired: bool
+
+
+class PlanningDraftResponse(BaseModel):
+    """Response containing the pending proposal and inference metrics."""
+
+    proposal: ProposalResponse
+    metrics: InferenceMetricsResponse
