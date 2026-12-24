@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from mind.domain.errors import InvalidStateError, NotFoundError, ValidationFailedError
 from mind.inference.routing import StaticRouter
+from mind.ingestion.converter import IngestedDocument, convert_document_to_markdown
 from mind.planning.capabilities import CapabilityName, select_capabilities
 from mind.planning.orchestrator import PlanningOrchestrator
 from mind.repositories.models import PlanningSession, Project
@@ -67,6 +68,31 @@ class PlanningHarnessService:
             project=project,
             planning_session=planning_session,
         )
+
+    def ingest_and_plan(
+        self,
+        *,
+        workspace_id: uuid.UUID,
+        project_id: uuid.UUID,
+        filename: str,
+        content_bytes: bytes,
+        objective: str,
+        requested_capabilities: list[CapabilityName] | None = None,
+    ) -> tuple[PlanningSession, IngestedDocument]:
+        """Convert a document to bounded Markdown and run a planning session."""
+        doc = convert_document_to_markdown(
+            filename=filename,
+            content_bytes=content_bytes,
+            max_chars=3000,
+        )
+        combined_objective = f"{objective.strip()}\n\n[Source: {doc.filename}]\n{doc.markdown}"
+        session = self.create_and_run_session(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            objective=combined_objective,
+            requested_capabilities=requested_capabilities,
+        )
+        return session, doc
 
     def resume_session(
         self,

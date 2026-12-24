@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import uuid
 
 from fastapi import APIRouter, Query, Request, status
@@ -11,12 +13,15 @@ from mind.api.schemas import (
     InferenceMetricsResponse,
     PlanningDraftRequest,
     PlanningDraftResponse,
+    PlanningIngestRequest,
+    PlanningIngestResponse,
     PlanningSessionCreateRequest,
     PlanningSessionListResponse,
     PlanningSessionResponse,
     ProposalResponse,
     parse_cursor,
 )
+from mind.domain.errors import ValidationFailedError
 from mind.inference.routing import StaticRouter
 from mind.services.planning import PlanningService
 from mind.services.planning_harness import PlanningHarnessService
@@ -137,3 +142,38 @@ def resume_planning_session(
         session_id=session_id,
     )
     return PlanningSessionResponse.model_validate(ps)
+
+
+@router.post(
+    "/ingest",
+    response_model=PlanningIngestResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def ingest_and_plan(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    payload: PlanningIngestRequest,
+    request: Request,
+    session: DbSession,
+) -> PlanningIngestResponse:
+    """Convert an uploaded document via MarkItDown and run a Planning Agent session."""
+    try:
+        raw_bytes = base64.b64decode(payload.content_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValidationFailedError("content_base64 is not valid base64.") from exc
+
+    router_instance: StaticRouter = request.app.state.inference_router
+    ps, doc = PlanningHarnessService(session, router=router_instance).ingest_and_plan(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        filename=payload.filename,
+        content_bytes=raw_bytes,
+        objective=payload.objective,
+        requested_capabilities=payload.requested_capabilities,
+    )
+    return PlanningIngestResponse(
+        session=PlanningSessionResponse.model_validate(ps),
+        filename=doc.filename,
+        ingested_char_count=doc.char_count,
+        truncated=doc.truncated,
+    )

@@ -355,3 +355,21 @@ class PlanningSessionListResponse(BaseModel):
 
     items: list[PlanningSessionResponse]
     next_cursor: str | None = None
+
+
+class PlanningIngestRequest(BaseModel):
+    """Request to ingest a base64-encoded document and run a planning session."""
+
+    filename: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=1)
+    objective: str = Field(min_length=1, max_length=1000)
+    requested_capabilities: list[CapabilityName] | None = None
+
+
+class PlanningIngestResponse(BaseModel):
+    """Response containing the resulting planning session and ingestion metadata."""
+
+    session: PlanningSessionResponse
+    filename: str
+    ingested_char_count: int
+    truncated: bool

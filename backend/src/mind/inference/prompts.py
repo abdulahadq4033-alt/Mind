@@ -39,7 +39,8 @@ _MODULE_GUIDANCE: dict[TaskType, str] = {
     ),
     TaskType.VALIDATION: (
         "Review the current graph for missing links, security gaps, or inconsistencies and "
-        "propose corrective nodes/edges or ADR decision nodes."
+        "propose corrective nodes/edges or ADR decision nodes (type='decision' requires "
+        "data={'context': str, 'choice': str, 'consequences': str})."
     ),
 }
 

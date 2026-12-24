@@ -18,6 +18,12 @@ depends_on = [
 ]
 
 [[modules]]
+path = "mind.ingestion"
+depends_on = [
+    "mind.domain",
+]
+
+[[modules]]
 path = "mind.repositories"
 depends_on = [
     "mind.config",
@@ -45,6 +51,7 @@ depends_on = [
     "mind.codebase",
     "mind.domain",
     "mind.inference",
+    "mind.ingestion",
     "mind.planning",
     "mind.repositories",
 ]
