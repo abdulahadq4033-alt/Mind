@@ -1,0 +1,1455 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import {
+  AnimatePresence,
+  MotionConfig,
+  motion,
+  useReducedMotion,
+} from "motion/react";
+import { AuthGate } from "@/components/auth-gate";
+import { Icon } from "@/components/icon";
+import { DeleteProjectDialog } from "@/components/project-dialogs";
+import { ProfileMenu } from "@/components/profile-menu";
+import { PixelMark, cx, EASE_OUT } from "@/components/ui";
+import { useAuth } from "@/lib/auth-context";
+import {
+  ServiceNotConfiguredError,
+  planningService,
+} from "@/lib/planning-service";
+import { projectService } from "@/lib/project-service";
+import { deriveSchema } from "@/lib/schema";
+import { makeId } from "@/lib/seed";
+import type {
+  ActivityKind,
+  CanvasComment,
+  CanvasEdge,
+  CanvasGroup,
+  CanvasItem,
+  CanvasNode,
+  CanvasNote,
+  CanvasText,
+  CanvasTool,
+  CanvasViewport,
+  DatabaseSchema,
+  NodeType,
+  Project,
+  ProjectStatus,
+  WorkspaceView,
+} from "@/lib/types";
+import { WorkspaceCanvas } from "@/components/workspace/workspace-canvas";
+import { DatabaseEditor } from "@/components/workspace/database-editor";
+import {
+  DatabaseInspector,
+  type DbSelection,
+} from "@/components/workspace/database-inspector";
+import { WorkspaceInspector } from "@/components/workspace/workspace-inspector";
+import { WorkspaceLens } from "@/components/workspace/workspace-lens";
+import {
+  ShareDialog,
+  WorkspaceSettingsDialog,
+} from "@/components/workspace/workspace-dialogs";
+import {
+  MIN_ZOOM,
+  NODE_DEFAULTS,
+  NODE_HEIGHT,
+  NODE_META,
+  NODE_TYPES,
+  NODE_WIDTH,
+  TOOLBAR_ITEMS,
+  VIEW_ITEMS,
+  VIEW_LABELS,
+  connectionActivity,
+  getBounds,
+  toolHint,
+} from "@/components/workspace/workspace-meta";
+
+type LensView = Exclude<WorkspaceView, "architecture">;
+type ItemMove = { id: string; x: number; y: number };
+type ApplyOptions = {
+  activity?: ActivityKind;
+  history?: "push" | "coalesce" | "none";
+  historyKey?: string;
+};
+
+function activityForTypes(types: NodeType[]): ActivityKind {
+  return connectionActivity(types);
+}
+
+function activityForItem(item: CanvasItem): ActivityKind {
+  if (item.kind === "node") return activityForTypes([item.type]);
+  if (item.kind === "group") return "architecture";
+  return "planning";
+}
+
+function slugForFile(value: string): string {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "project"
+  );
+}
+
+export function WorkspacePage({ projectId }: { projectId: string }) {
+  return (
+    <AuthGate>
+      <Workspace projectId={projectId} />
+    </AuthGate>
+  );
+}
+
+function Workspace({ projectId }: { projectId: string }) {
+  const { user } = useAuth();
+  const router = useRouter();
+  const reduce = useReducedMotion();
+  const userId = user?.id ?? "";
+
+  const [project, setProject] = useState<Project | null>(null);
+  const projectRef = useRef<Project | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<"missing" | "storage" | "">("");
+
+  const [viewport, setViewport] = useState<CanvasViewport>({
+    x: 0,
+    y: 0,
+    zoom: 1,
+  });
+  const viewportRef = useRef(viewport);
+  const [needsFit, setNeedsFit] = useState(false);
+
+  const [dbViewport, setDbViewport] = useState<CanvasViewport>({
+    x: 0,
+    y: 0,
+    zoom: 1,
+  });
+  const dbViewportRef = useRef(dbViewport);
+  const dbVisitedRef = useRef(false);
+  const [needsDbFit, setNeedsDbFit] = useState(false);
+  const [dbSelection, setDbSelection] = useState<DbSelection>(null);
+  const [dbInspectorOpen, setDbInspectorOpen] = useState(false);
+
+  const [view, setView] = useState<WorkspaceView>("architecture");
+  const [tool, setToolState] = useState<CanvasTool>("select");
+  const [addType, setAddType] = useState<NodeType>("backend");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [lensOpen, setLensOpen] = useState(true);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const spaceHeldRef = useRef(false);
+
+  const [toast, setToast] = useState("");
+  const [saveError, setSaveError] = useState(false);
+  const saveErrorRef = useRef(false);
+  const [historyState, setHistoryState] = useState({ undo: 0, redo: 0 });
+  const historyRef = useRef<{ past: Project[]; future: Project[] }>({
+    past: [],
+    future: [],
+  });
+  const lastCoalesceRef = useRef<{ key: string; at: number } | null>(null);
+
+  const [shareOpen, setShareOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportRef = useRef<HTMLDivElement>(null);
+
+  const [planPrompt, setPlanPrompt] = useState("");
+  const [planBusy, setPlanBusy] = useState(false);
+  const [planNotice, setPlanNotice] = useState<{
+    tone: "info" | "error";
+    text: string;
+  } | null>(null);
+
+  const syncHistory = useCallback(() => {
+    setHistoryState({
+      undo: historyRef.current.past.length,
+      redo: historyRef.current.future.length,
+    });
+  }, []);
+
+  const reportSaveError = useCallback((cause: unknown) => {
+    const message =
+      cause instanceof Error ? cause.message : "Changes were not saved.";
+    saveErrorRef.current = true;
+    setSaveError(true);
+    setToast(message);
+  }, []);
+
+  const persist = useCallback(
+    (next: Project, activityKind?: ActivityKind | null) => {
+      if (!userId) return;
+      projectService
+        .saveProject(userId, next, { activityKind: activityKind ?? null })
+        .then(() => {
+          if (saveErrorRef.current) {
+            saveErrorRef.current = false;
+            setSaveError(false);
+          }
+        })
+        .catch(reportSaveError);
+    },
+    [userId, reportSaveError],
+  );
+
+  const apply = useCallback(
+    (mutator: (previous: Project) => Project, options: ApplyOptions = {}) => {
+      const previous = projectRef.current;
+      if (!previous) return;
+      const mutated = mutator(previous);
+      if (mutated === previous) return;
+      const next: Project = {
+        ...mutated,
+        updatedAt: new Date().toISOString(),
+      };
+      const mode = options.history ?? "push";
+      if (mode !== "none") {
+        const push = () => {
+          historyRef.current.past.push(previous);
+          if (historyRef.current.past.length > 60) {
+            historyRef.current.past.shift();
+          }
+          historyRef.current.future = [];
+        };
+        if (mode === "coalesce" && options.historyKey) {
+          const now = Date.now();
+          const last = lastCoalesceRef.current;
+          if (
+            !last ||
+            last.key !== options.historyKey ||
+            now - last.at > 900
+          ) {
+            push();
+          }
+          lastCoalesceRef.current = { key: options.historyKey, at: now };
+        } else {
+          push();
+          lastCoalesceRef.current = null;
+        }
+        syncHistory();
+      }
+      projectRef.current = next;
+      setProject(next);
+      persist(next, options.activity ?? null);
+    },
+    [persist, syncHistory],
+  );
+
+  // Load the project.
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    projectService
+      .getProject(userId, projectId)
+      .then((loaded) => {
+        if (!active) return;
+        if (!loaded) {
+          setLoadError("missing");
+          setLoading(false);
+          return;
+        }
+        projectRef.current = loaded;
+        setProject(loaded);
+        // Fits smaller than the manual zoom limit (wide graphs on phones)
+        // should re-fit to the current screen instead of restoring tiny.
+        const savedViewport = loaded.viewport;
+        const shouldFit = !savedViewport || savedViewport.zoom < MIN_ZOOM;
+        const initialViewport = shouldFit
+          ? { x: 0, y: 0, zoom: 1 }
+          : savedViewport;
+        viewportRef.current = initialViewport;
+        setViewport(initialViewport);
+        setNeedsFit(shouldFit);
+        const savedSchemaViewport = loaded.schemaViewport;
+        const shouldFitDb =
+          !savedSchemaViewport || savedSchemaViewport.zoom < MIN_ZOOM;
+        const initialDbViewport = shouldFitDb
+          ? { x: 0, y: 0, zoom: 1 }
+          : savedSchemaViewport;
+        dbViewportRef.current = initialDbViewport;
+        setDbViewport(initialDbViewport);
+        setNeedsDbFit(shouldFitDb);
+        setDbSelection(null);
+        setDbInspectorOpen(false);
+        historyRef.current = { past: [], future: [] };
+        lastCoalesceRef.current = null;
+        syncHistory();
+        setHistoryState({ undo: 0, redo: 0 });
+        setSelectedIds([]);
+        setInspectorOpen(false);
+        setToolState("select");
+        setPaletteOpen(false);
+        setLensOpen(true);
+        setView("architecture");
+        setLoading(false);
+        document.title = `${loaded.name} — Mind`;
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoadError("storage");
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userId, projectId, syncHistory]);
+
+  const handleViewportChange = useCallback((next: CanvasViewport) => {
+    viewportRef.current = next;
+    setViewport(next);
+  }, []);
+
+  // Persist the viewport without changing the project's modified time.
+  useEffect(() => {
+    viewportRef.current = viewport;
+    if (loading || !userId || !projectRef.current) return;
+    const timer = window.setTimeout(() => {
+      const current = projectRef.current;
+      if (!current) return;
+      void projectService
+        .saveViewport(userId, current.id, viewport)
+        .catch(() => undefined);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [viewport, loading, userId]);
+
+  const handleDbViewportChange = useCallback((next: CanvasViewport) => {
+    dbViewportRef.current = next;
+    setDbViewport(next);
+  }, []);
+
+  // Persist the database viewport without changing the modified time. Only
+  // save after the database view has opened and is fitted.
+  useEffect(() => {
+    dbViewportRef.current = dbViewport;
+    if (loading || !userId || !projectRef.current) return;
+    if (view !== "database" || needsDbFit) return;
+    dbVisitedRef.current = true;
+    const timer = window.setTimeout(() => {
+      const current = projectRef.current;
+      if (!current) return;
+      void projectService
+        .saveSchemaViewport(userId, current.id, dbViewport)
+        .catch(() => undefined);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [dbViewport, loading, userId, view, needsDbFit]);
+
+  useEffect(
+    () => () => {
+      const current = projectRef.current;
+      if (current && userId) {
+        void projectService
+          .saveViewport(userId, current.id, viewportRef.current)
+          .catch(() => undefined);
+        if (dbVisitedRef.current) {
+          void projectService
+            .saveSchemaViewport(userId, current.id, dbViewportRef.current)
+            .catch(() => undefined);
+        }
+      }
+    },
+    [userId],
+  );
+
+  useEffect(() => {
+    if (selectedIds.length > 0) setInspectorOpen(true);
+  }, [selectedIds]);
+
+  // Drop a database selection that no longer exists after undo or delete.
+  useEffect(() => {
+    if (!dbSelection || !project) return;
+    const schema = project.schema ?? deriveSchema(project.plan);
+    const exists =
+      dbSelection.kind === "table"
+        ? schema.tables.some((table) => table.id === dbSelection.id)
+        : schema.relationships.some(
+            (relationship) => relationship.id === dbSelection.id,
+          );
+    if (!exists) {
+      setDbSelection(null);
+      setDbInspectorOpen(false);
+    }
+  }, [project, dbSelection]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 2800);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        exportRef.current &&
+        !exportRef.current.contains(event.target)
+      ) {
+        setExportOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [exportOpen]);
+
+  const handleSelect = useCallback((ids: string[]) => {
+    setSelectedIds(ids);
+    setPaletteOpen(false);
+  }, []);
+
+  const handleDbSelect = useCallback((next: DbSelection) => {
+    setDbSelection(next);
+    setDbInspectorOpen(Boolean(next));
+  }, []);
+
+  const updateSchema = useCallback(
+    (
+      updater: (schema: DatabaseSchema) => DatabaseSchema,
+      historyKey?: string,
+    ) => {
+      apply(
+        (previous) => {
+          const base = previous.schema ?? deriveSchema(previous.plan);
+          const next = updater(base);
+          if (next === base) return previous;
+          return { ...previous, schema: next };
+        },
+        {
+          activity: "schema",
+          history: historyKey ? "coalesce" : "push",
+          historyKey,
+        },
+      );
+    },
+    [apply],
+  );
+
+  const updateItem = useCallback(
+    (
+      id: string,
+      updater: (item: CanvasItem) => CanvasItem,
+      historyKey?: string,
+    ) => {
+      const existing = projectRef.current?.items.find((item) => item.id === id);
+      if (!existing) return;
+      const activity = activityForItem(existing);
+      apply(
+        (previous) => {
+          const index = previous.items.findIndex((item) => item.id === id);
+          if (index === -1) return previous;
+          const current = previous.items[index];
+          const next = updater(current);
+          if (next === current) return previous;
+          const items = [...previous.items];
+          items[index] = next;
+          return { ...previous, items };
+        },
+        {
+          activity,
+          history: historyKey ? "coalesce" : "push",
+          historyKey,
+        },
+      );
+    },
+    [apply],
+  );
+
+  const updateDoc = useCallback(
+    (docId: string, body: string) => {
+      apply(
+        (previous) => ({
+          ...previous,
+          plan: {
+            ...previous.plan,
+            docs: previous.plan.docs.map((doc) =>
+              doc.id === docId ? { ...doc, body } : doc,
+            ),
+          },
+        }),
+        { activity: "planning", history: "coalesce", historyKey: `doc:${docId}` },
+      );
+    },
+    [apply],
+  );
+
+  const moveItems = useCallback(
+    (moves: ItemMove[]) => {
+      const moveMap = new Map(moves.map((move) => [move.id, move]));
+      apply(
+        (previous) => ({
+          ...previous,
+          items: previous.items.map((item) => {
+            const move = moveMap.get(item.id);
+            if (!move) return item;
+            const x = Math.round(move.x * 10) / 10;
+            const y = Math.round(move.y * 10) / 10;
+            if (item.x === x && item.y === y) return item;
+            return { ...item, x, y };
+          }),
+        }),
+        { activity: "architecture" },
+      );
+    },
+    [apply],
+  );
+
+  const addEdge = useCallback(
+    (from: string, to: string): boolean => {
+      const current = projectRef.current;
+      if (!current || from === to) return false;
+      const fromNode = current.items.find(
+        (item): item is CanvasNode => item.kind === "node" && item.id === from,
+      );
+      const toNode = current.items.find(
+        (item): item is CanvasNode => item.kind === "node" && item.id === to,
+      );
+      if (!fromNode || !toNode) return false;
+      const exists = current.edges.some(
+        (edge) =>
+          (edge.from === from && edge.to === to) ||
+          (edge.from === to && edge.to === from),
+      );
+      if (exists) {
+        setToast("Those components are already connected.");
+        return false;
+      }
+      const edge: CanvasEdge = { id: makeId("edge"), from, to };
+      apply(
+        (previous) => ({ ...previous, edges: [...previous.edges, edge] }),
+        { activity: connectionActivity([fromNode.type, toNode.type]) },
+      );
+      return true;
+    },
+    [apply],
+  );
+
+  const addItemAt = useCallback(
+    (kind: "node" | "text" | "note" | "comment" | "group", point: { x: number; y: number }) => {
+      const x = Math.round(point.x);
+      const y = Math.round(point.y);
+      let newItem: CanvasItem;
+      let activity: ActivityKind = "planning";
+
+      if (kind === "node") {
+        const defaults = NODE_DEFAULTS[addType];
+        newItem = {
+          id: makeId("node"),
+          kind: "node",
+          type: addType,
+          name: defaults.name,
+          description: defaults.description,
+          x: x - NODE_WIDTH / 2,
+          y: y - NODE_HEIGHT / 2,
+          properties: [{ key: "Owner", value: "Unassigned" }],
+          config: [],
+        } satisfies CanvasNode;
+        activity = activityForTypes([addType]);
+      } else if (kind === "text") {
+        newItem = {
+          id: makeId("text"),
+          kind: "text",
+          text: "New text",
+          x,
+          y,
+          w: 220,
+        } satisfies CanvasText;
+      } else if (kind === "note") {
+        newItem = {
+          id: makeId("note"),
+          kind: "note",
+          title: "Note",
+          body: "Add context for your team.",
+          x,
+          y,
+        } satisfies CanvasNote;
+      } else if (kind === "comment") {
+        newItem = {
+          id: makeId("comment"),
+          kind: "comment",
+          text: "Add a comment…",
+          author: user?.name ?? "Mind user",
+          createdAt: new Date().toISOString(),
+          resolved: false,
+          x,
+          y,
+        } satisfies CanvasComment;
+      } else {
+        const count =
+          (projectRef.current?.items.filter((item) => item.kind === "group")
+            .length ?? 0) + 1;
+        newItem = {
+          id: makeId("group"),
+          kind: "group",
+          title: `Group ${count}`,
+          x,
+          y,
+          w: 420,
+          h: 280,
+        } satisfies CanvasGroup;
+        activity = "architecture";
+      }
+
+      apply(
+        (previous) => ({ ...previous, items: [...previous.items, newItem] }),
+        { activity },
+      );
+      setSelectedIds([newItem.id]);
+      setToolState("select");
+      setPaletteOpen(false);
+      setPlanNotice(null);
+    },
+    [addType, apply, user?.name],
+  );
+
+  const deleteSelection = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const ids = new Set(selectedIds);
+    const current = projectRef.current;
+    if (!current) return;
+    const removed = current.items.filter((item) => ids.has(item.id));
+    if (removed.length === 0) return;
+    const firstNode = removed.find(
+      (item): item is CanvasNode => item.kind === "node",
+    );
+    const activity: ActivityKind = firstNode
+      ? activityForTypes([firstNode.type])
+      : removed.some((item) => item.kind !== "text" && item.kind !== "note" && item.kind !== "comment")
+        ? "architecture"
+        : "planning";
+    apply(
+      (previous) => ({
+        ...previous,
+        items: previous.items.filter((item) => !ids.has(item.id)),
+        edges: previous.edges.filter(
+          (edge) => !ids.has(edge.from) && !ids.has(edge.to),
+        ),
+      }),
+      { activity },
+    );
+    setSelectedIds([]);
+  }, [apply, selectedIds]);
+
+  const groupSelection = useCallback(() => {
+    const current = projectRef.current;
+    if (!current) return;
+    const chosen = current.items.filter((item) => selectedIds.includes(item.id));
+    const bounds = getBounds(chosen);
+    if (!bounds) {
+      setToolState("group");
+      return;
+    }
+    const count =
+      current.items.filter((item) => item.kind === "group").length + 1;
+    const group: CanvasGroup = {
+      id: makeId("group"),
+      kind: "group",
+      title: `Group ${count}`,
+      x: bounds.x - 32,
+      y: bounds.y - 58,
+      w: bounds.w + 64,
+      h: bounds.h + 92,
+    };
+    apply(
+      (previous) => ({ ...previous, items: [...previous.items, group] }),
+      { activity: "architecture" },
+    );
+    setSelectedIds([group.id]);
+    setToolState("select");
+  }, [apply, selectedIds]);
+
+  const chooseTool = useCallback(
+    (next: CanvasTool) => {
+      setPlanNotice(null);
+      if (next === "add") {
+        setPaletteOpen((open) => !open);
+        if (tool === "add") setToolState("select");
+        return;
+      }
+      setPaletteOpen(false);
+      if (next === "group" && selectedIds.length > 0) {
+        groupSelection();
+        return;
+      }
+      setToolState(next);
+    },
+    [groupSelection, selectedIds.length, tool],
+  );
+
+  const restore = useCallback(
+    (direction: "undo" | "redo") => {
+      const current = projectRef.current;
+      if (!current) return;
+      const history = historyRef.current;
+      if (direction === "undo") {
+        const previous = history.past.pop();
+        if (!previous) return;
+        history.future.push(current);
+        const next: Project = {
+          ...previous,
+          updatedAt: new Date().toISOString(),
+        };
+        projectRef.current = next;
+        setProject(next);
+        setSelectedIds((ids) =>
+          ids.filter((id) => next.items.some((item) => item.id === id)),
+        );
+        lastCoalesceRef.current = null;
+        syncHistory();
+        persist(next, null);
+      } else {
+        const nextEntry = history.future.pop();
+        if (!nextEntry) return;
+        history.past.push(current);
+        const next: Project = {
+          ...nextEntry,
+          updatedAt: new Date().toISOString(),
+        };
+        projectRef.current = next;
+        setProject(next);
+        setSelectedIds((ids) =>
+          ids.filter((id) => next.items.some((item) => item.id === id)),
+        );
+        lastCoalesceRef.current = null;
+        syncHistory();
+        persist(next, null);
+      }
+    },
+    [persist, syncHistory],
+  );
+
+  const undo = useCallback(() => restore("undo"), [restore]);
+  const redo = useCallback(() => restore("redo"), [restore]);
+
+  // Keyboard shortcuts.
+  useEffect(() => {
+    const isTyping = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable);
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (exportOpen) {
+          setExportOpen(false);
+          return;
+        }
+        if (paletteOpen) {
+          setPaletteOpen(false);
+          setToolState("select");
+          return;
+        }
+        if (planNotice) {
+          setPlanNotice(null);
+          return;
+        }
+        if (tool !== "select") {
+          setToolState("select");
+          return;
+        }
+        setSelectedIds([]);
+        return;
+      }
+
+      if (isTyping(event.target)) return;
+
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (mod && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        redo();
+        return;
+      }
+      if (mod || event.altKey) return;
+
+      const target = event.target as HTMLElement | null;
+      const inCanvas =
+        !target ||
+        target === document.body ||
+        target.closest(".mws-canvas") !== null;
+
+      if (event.key === " ") {
+        if (!inCanvas) return;
+        event.preventDefault();
+        if (!spaceHeldRef.current) {
+          spaceHeldRef.current = true;
+          setSpaceHeld(true);
+        }
+        return;
+      }
+
+      if (event.key === "Delete" || event.key === "Backspace") {
+        if (inCanvas && selectedIds.length > 0) {
+          event.preventDefault();
+          deleteSelection();
+        }
+        return;
+      }
+
+      if (!inCanvas) return;
+      const key = event.key.toLowerCase();
+      if (key === "v") chooseTool("select");
+      else if (key === "h") chooseTool("pan");
+      else if (key === "c") chooseTool("connect");
+      else if (key === "t") chooseTool("text");
+      else if (key === "n") chooseTool("note");
+      else if (key === "g") chooseTool("group");
+      else if (key === "m") chooseTool("comment");
+      else if (key === "a") chooseTool("add");
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === " ") {
+        spaceHeldRef.current = false;
+        setSpaceHeld(false);
+      }
+    };
+    const onBlur = () => {
+      spaceHeldRef.current = false;
+      setSpaceHeld(false);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [
+    chooseTool,
+    deleteSelection,
+    exportOpen,
+    paletteOpen,
+    planNotice,
+    redo,
+    selectedIds.length,
+    tool,
+    undo,
+  ]);
+
+  const switchView = (next: WorkspaceView) => {
+    setView(next);
+    setLensOpen(true);
+    setPaletteOpen(false);
+    setToolState("select");
+    setPlanNotice(null);
+    setSelectedIds([]);
+    setInspectorOpen(false);
+    setDbSelection(null);
+    setDbInspectorOpen(false);
+  };
+
+  const hint = tool === "select" ? "" : toolHint(tool, addType);
+  const currentLens = VIEW_ITEMS.find((entry) => entry.id === view);
+  const lensVisible =
+    view !== "architecture" && view !== "database" && lensOpen;
+  const hasSelection = selectedIds.length > 0;
+
+  if (loading) {
+    return (
+      <div className="mws-loading" role="status" aria-live="polite">
+        <div className="mws-loading-brand">
+          <PixelMark />
+          <span>mind</span>
+        </div>
+        <div className="mws-loading-sheet" aria-hidden="true" />
+        <span className="mono-label">OPENING WORKSPACE</span>
+      </div>
+    );
+  }
+
+  if (!project || loadError) {
+    return (
+      <div className="mws-missing">
+        <div className="brand">
+          <PixelMark />
+          <span className="brand-word">mind</span>
+        </div>
+        <span className="mono-label">
+          {loadError === "storage" ? "STORAGE BLOCKED" : "PROJECT NOT FOUND"}
+        </span>
+        <h1>
+          {loadError === "storage"
+            ? "Could not open this workspace."
+            : "This project is not here."}
+        </h1>
+        <p>
+          {loadError === "storage"
+            ? "This browser blocked local storage. Allow site storage, then try again."
+            : "It may have been deleted from this browser."}
+        </p>
+        <Link href="/app" className="button button-light">
+          Back to command center
+          <Icon name="arrow-right" size={16} />
+        </Link>
+      </div>
+    );
+  }
+
+  const schema = project.schema ?? deriveSchema(project.plan);
+  const dbActive = view === "database";
+  const panelOpen = dbActive
+    ? dbInspectorOpen && Boolean(dbSelection)
+    : inspectorOpen;
+
+  const exportPayload = () =>
+    JSON.stringify(
+      {
+        format: "mind.project.v1",
+        exportedAt: new Date().toISOString(),
+        project,
+      },
+      null,
+      2,
+    );
+
+  const downloadJson = () => {
+    try {
+      const blob = new Blob([exportPayload()], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${slugForFile(project.name)}-mind-blueprint.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      setExportOpen(false);
+      setToast("Blueprint downloaded.");
+    } catch {
+      setToast("Could not export the blueprint.");
+    }
+  };
+
+  const copyJson = async () => {
+    try {
+      await navigator.clipboard.writeText(exportPayload());
+      setExportOpen(false);
+      setToast("Blueprint JSON copied.");
+    } catch {
+      setToast("Clipboard is blocked. Use Download JSON.");
+    }
+  };
+
+  const saveSettings = (patch: {
+    name: string;
+    description: string;
+    status: ProjectStatus;
+  }) => {
+    apply(
+      (previous) => ({
+        ...previous,
+        name: patch.name,
+        description: patch.description || "No description.",
+        status: patch.status,
+      }),
+      { activity: "planning" },
+    );
+    setSettingsOpen(false);
+    setToast("Project settings saved.");
+    document.title = `${patch.name} — Mind`;
+  };
+
+  const askMind = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const prompt = planPrompt.trim();
+    if (!prompt || planBusy) return;
+    setPlanBusy(true);
+    setPlanNotice(null);
+    try {
+      await planningService.refine({ projectId: project.id, prompt });
+      setPlanNotice({
+        tone: "info",
+        text: "The planning service is connected, but canvas suggestions are not wired yet.",
+      });
+    } catch (cause) {
+      setPlanNotice({
+        tone: cause instanceof ServiceNotConfiguredError ? "info" : "error",
+        text:
+          cause instanceof Error
+            ? cause.message
+            : "Mind planning is not available right now.",
+      });
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const closeHint = () => {
+    setToolState("select");
+    setPaletteOpen(false);
+    setPlanNotice(null);
+  };
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="mws-shell">
+        <header className="mws-topbar">
+          <div className="mws-topbar-left">
+            <Link href="/app" className="brand mws-brand" aria-label="Mind command center">
+              <PixelMark />
+              <span className="brand-word">mind</span>
+            </Link>
+            <span className="mws-topbar-sep" aria-hidden="true">/</span>
+            <nav className="mws-crumb" aria-label="Breadcrumb">
+              <Link href="/app">Workspace</Link>
+              <Icon name="chevron-right" size={12} />
+              <span className="mws-project-name" title={project.name}>
+                {project.name}
+              </span>
+            </nav>
+            <span
+              className={cx("mws-save-state", saveError && "is-error")}
+              data-tip={
+                saveError
+                  ? "Local storage is blocked."
+                  : "Saved in this browser."
+              }
+              data-tip-pos="bottom"
+            >
+              <span className="status-square" aria-hidden="true" />
+              {saveError ? "Not saved" : "Saved"}
+            </span>
+          </div>
+
+          <div className="mws-topbar-right">
+            <div className="mws-top-group">
+              <button
+                type="button"
+                className="icon-button mws-top-btn"
+                onClick={undo}
+                disabled={historyState.undo === 0}
+                aria-label="Undo"
+                data-tip="Undo (Ctrl+Z)"
+                data-tip-pos="bottom"
+              >
+                <Icon name="undo" size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-button mws-top-btn"
+                onClick={redo}
+                disabled={historyState.redo === 0}
+                aria-label="Redo"
+                data-tip="Redo (Shift+Ctrl+Z)"
+                data-tip-pos="bottom"
+              >
+                <Icon name="redo" size={16} />
+              </button>
+            </div>
+            <span className="mws-top-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="mws-top-action"
+              onClick={() => setShareOpen(true)}
+              aria-label="Share project"
+              data-tip="Share project"
+              data-tip-pos="bottom"
+            >
+              <Icon name="share" size={15} />
+              <span>Share</span>
+            </button>
+            <div className="mws-export-wrap" ref={exportRef}>
+              <button
+                type="button"
+                className="mws-top-action"
+                onClick={() => setExportOpen((open) => !open)}
+                aria-haspopup="menu"
+                aria-expanded={exportOpen}
+                aria-label="Export options"
+              >
+                <Icon name="download" size={15} />
+                <span>Export</span>
+              </button>
+              <AnimatePresence>
+                {exportOpen && (
+                  <motion.div
+                    className="mws-export-pop"
+                    role="menu"
+                    aria-label="Export options"
+                    initial={reduce ? false : { opacity: 0, y: -5, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={reduce ? undefined : { opacity: 0, y: -4, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: EASE_OUT }}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={downloadJson}
+                    >
+                      <Icon name="download" size={15} />
+                      Download JSON
+                    </button>
+                    <button type="button" role="menuitem" onClick={copyJson}>
+                      <Icon name="copy" size={15} />
+                      Copy JSON
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+            <button
+              type="button"
+              className="icon-button mws-top-btn"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Project settings"
+              data-tip="Project settings"
+              data-tip-pos="bottom"
+            >
+              <Icon name="settings" size={16} />
+            </button>
+            <ProfileMenu className="mws-profile" />
+          </div>
+        </header>
+
+        <nav className="mws-tabs" aria-label="Planning views">
+          <div className="mws-tabs-inner">
+            {VIEW_ITEMS.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={cx("mws-tab", view === entry.id && "is-active")}
+                onClick={() => switchView(entry.id)}
+                aria-pressed={view === entry.id}
+                data-mws-view={entry.id}
+              >
+                <Icon name={entry.icon} size={15} />
+                <span>{entry.label}</span>
+              </button>
+            ))}
+          </div>
+        </nav>
+
+        <div
+          className={cx(
+            "mws-canvas-area",
+            dbActive && "is-database",
+            hasSelection && "has-selection",
+            panelOpen && "inspector-open",
+            lensVisible && "has-lens",
+          )}
+        >
+          {dbActive ? (
+            <DatabaseEditor
+              schema={schema}
+              projectName={project.name}
+              viewport={dbViewport}
+              needsFit={needsDbFit}
+              selection={dbSelection}
+              canUndo={historyState.undo > 0}
+              canRedo={historyState.redo > 0}
+              onViewportChange={handleDbViewportChange}
+              onFitComplete={() => setNeedsDbFit(false)}
+              onSelect={handleDbSelect}
+              onChange={updateSchema}
+              onUndo={undo}
+              onRedo={redo}
+              onToast={setToast}
+            />
+          ) : (
+            <WorkspaceCanvas
+              projectId={project.id}
+              items={project.items}
+              edges={project.edges}
+              view={view}
+              tool={tool}
+              addType={addType}
+              selectedIds={selectedIds}
+              viewport={viewport}
+              spaceHeld={spaceHeld}
+              needsFit={needsFit}
+              onViewportChange={handleViewportChange}
+              onFitComplete={() => setNeedsFit(false)}
+              onSelect={handleSelect}
+              onToolChange={setToolState}
+              onAddItem={addItemAt}
+              onAddEdge={addEdge}
+              onMoveItems={moveItems}
+              onRequestAddNode={() => {
+                setPaletteOpen(true);
+                setToolState("select");
+              }}
+            />
+          )}
+
+          {!dbActive && (
+            <>
+          <div className="mws-toolbar" role="toolbar" aria-label="Canvas tools" aria-orientation="vertical">
+            {TOOLBAR_ITEMS.map((entry) => {
+              const active =
+                entry.tool === "add"
+                  ? paletteOpen || tool === "add"
+                  : tool === entry.tool;
+              return (
+                <button
+                  key={entry.tool}
+                  type="button"
+                  className={cx("mws-tool", active && "is-active")}
+                  onClick={() => chooseTool(entry.tool)}
+                  aria-label={entry.label}
+                  aria-pressed={active}
+                  data-mws-tool={entry.tool}
+                  data-tip={`${entry.label}${entry.shortcut ? ` (${entry.shortcut})` : ""}`}
+                  data-tip-pos="right"
+                >
+                  <Icon name={entry.icon} size={17} />
+                </button>
+              );
+            })}
+          </div>
+
+          <AnimatePresence>
+            {paletteOpen && (
+              <motion.div
+                className="mws-palette"
+                role="menu"
+                aria-label="Add component"
+                initial={reduce ? false : { opacity: 0, x: -8, scale: 0.98 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={reduce ? undefined : { opacity: 0, x: -6, scale: 0.98 }}
+                transition={{ duration: 0.18, ease: EASE_OUT }}
+              >
+                <div className="mws-palette-head">
+                  <span className="mono-label">ADD COMPONENT</span>
+                  <button
+                    type="button"
+                    className="mws-palette-close"
+                    onClick={() => {
+                      setPaletteOpen(false);
+                      setToolState("select");
+                    }}
+                    aria-label="Close component menu"
+                  >
+                    <Icon name="close" size={13} />
+                  </button>
+                </div>
+                <div className="mws-palette-grid">
+                  {NODE_TYPES.map((meta) => (
+                    <button
+                      key={meta.type}
+                      type="button"
+                      role="menuitem"
+                      className={cx(
+                        "mws-palette-item",
+                        addType === meta.type && "is-active",
+                      )}
+                      onClick={() => {
+                        setAddType(meta.type);
+                        setToolState("add");
+                        setPaletteOpen(false);
+                        setPlanNotice(null);
+                      }}
+                      data-add-type={meta.type}
+                    >
+                      <Icon name={meta.icon} size={15} />
+                      <span>
+                        <strong>{meta.label}</strong>
+                        <small>{meta.short}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {hint && (
+            <div className="mws-hint" role="status">
+              <span>{hint}</span>
+              <button type="button" onClick={closeHint}>
+                Cancel
+              </button>
+            </div>
+          )}
+            </>
+          )}
+
+          <AnimatePresence>
+            {view !== "architecture" && view !== "database" && lensOpen && (
+              <WorkspaceLens
+                key={view}
+                view={view as LensView}
+                project={project}
+                onClose={() => setLensOpen(false)}
+                onUpdateDoc={updateDoc}
+              />
+            )}
+          </AnimatePresence>
+
+          {view !== "architecture" && view !== "database" && !lensOpen && (
+            <button
+              type="button"
+              className="mws-lens-reopen"
+              onClick={() => setLensOpen(true)}
+            >
+              <Icon name={currentLens?.icon ?? "layers"} size={14} />
+              {VIEW_LABELS[view]} details
+            </button>
+          )}
+
+          <AnimatePresence>
+            {!dbActive && inspectorOpen && (
+              <WorkspaceInspector
+                key="inspector"
+                project={project}
+                selectedIds={selectedIds}
+                onCollapse={() => setInspectorOpen(false)}
+                onSelect={handleSelect}
+                onUpdateItem={updateItem}
+                onDeleteSelection={deleteSelection}
+                onGroupSelection={groupSelection}
+              />
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {dbActive && dbInspectorOpen && dbSelection && (
+              <DatabaseInspector
+                key="db-inspector"
+                schema={schema}
+                selection={dbSelection}
+                onCollapse={() => setDbInspectorOpen(false)}
+                onChange={updateSchema}
+                onSelect={handleDbSelect}
+              />
+            )}
+          </AnimatePresence>
+
+          {((!dbActive && !inspectorOpen) ||
+            (dbActive && dbSelection && !dbInspectorOpen)) && (
+            <button
+              type="button"
+              className="mws-inspect-open"
+              onClick={() => {
+                if (dbActive) setDbInspectorOpen(true);
+                else setInspectorOpen(true);
+              }}
+              aria-label="Open inspector"
+              data-tip="Open inspector"
+              data-tip-pos="left"
+            >
+              <Icon name="panel" size={16} />
+              <span>Inspect</span>
+            </button>
+          )}
+
+          <div className="mws-command-wrap">
+            {planNotice && (
+              <div
+                className={cx(
+                  "mws-plan-notice",
+                  planNotice.tone === "error" && "is-error",
+                )}
+                role="status"
+              >
+                <Icon name="alert" size={13} />
+                <span>{planNotice.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setPlanNotice(null)}
+                  aria-label="Dismiss notice"
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              </div>
+            )}
+            <form className="mws-command" onSubmit={askMind} noValidate>
+              <Icon name="spark" size={16} className="mws-command-spark" />
+              <input
+                type="text"
+                value={planPrompt}
+                onChange={(event) => {
+                  setPlanPrompt(event.target.value);
+                  if (planNotice) setPlanNotice(null);
+                }}
+                placeholder="Ask Mind to refine your architecture..."
+                aria-label="Ask Mind to refine your architecture"
+                disabled={planBusy}
+              />
+              <button
+                type="submit"
+                className="mws-command-send"
+                aria-label="Send planning request"
+                disabled={planBusy || !planPrompt.trim()}
+                data-tip="Send request"
+                data-tip-pos="top"
+              >
+                {planBusy ? (
+                  <span className="spinner" aria-hidden="true" />
+                ) : (
+                  <Icon name="send" size={15} />
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <ShareDialog
+          open={shareOpen}
+          projectName={project.name}
+          onClose={() => setShareOpen(false)}
+        />
+        <WorkspaceSettingsDialog
+          open={settingsOpen}
+          project={project}
+          onClose={() => setSettingsOpen(false)}
+          onSave={saveSettings}
+          onRequestDelete={() => {
+            setSettingsOpen(false);
+            setDeleteOpen(true);
+          }}
+        />
+        <DeleteProjectDialog
+          project={deleteOpen ? project : null}
+          userId={userId}
+          onClose={() => setDeleteOpen(false)}
+          onDeleted={(deleted) => {
+            setDeleteOpen(false);
+            setToast(`${deleted.name} deleted.`);
+            router.push("/app");
+          }}
+        />
+
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              className="app-toast mws-toast"
+              role="status"
+              initial={reduce ? false : { opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduce ? undefined : { opacity: 0, y: 8 }}
+              transition={{ duration: 0.2, ease: EASE_OUT }}
+            >
+              <Icon name="check" size={14} />
+              {toast}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </MotionConfig>
+  );
+}
+
+// Unused type import guard for generated declarations.
+export type { WorkspaceView };
