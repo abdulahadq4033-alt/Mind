@@ -1,4 +1,5 @@
 import { makeId } from "@/lib/seed";
+import { importedNodeIndex } from "@/lib/opensource/apply";
 import type {
   CanvasEdge,
   CanvasNode,
@@ -66,7 +67,8 @@ export type ContextProvenance =
   | "documentation"
   | "external-research"
   | "codebase"
-  | "mcp-agent"
+  |   "mcp-agent"
+  | "open-source"
   | "template"
   | "planning";
 
@@ -240,6 +242,7 @@ export const PROVENANCE_LABELS: Record<ContextProvenance, string> = {
   "external-research": "External research",
   codebase: "Codebase discovery",
   "mcp-agent": "MCP-connected coding agent",
+  "open-source": "Imported open-source component",
   template: "Project template",
   planning: "Mind planning",
 };
@@ -758,7 +761,10 @@ export function buildProjectContextGraph(
   /* ---------- Architecture canvas nodes ---------- */
 
   const canvasGraphNodeId = new Map<string, string>();
+  const importedByItem = importedNodeIndex(project);
   for (const item of canvasNodes) {
+    /* Imported open-source nodes get their own cluster and provenance below. */
+    if (importedByItem.has(`node:${item.id}`)) continue;
     const category = CANVAS_NODE_CATEGORY[item.type] ?? "architecture";
     const cluster =
       findCluster(category) ??
@@ -787,6 +793,147 @@ export function buildProjectContextGraph(
     });
     canvasGraphNodeId.set(item.id, node.id);
     attachToCluster(cluster, node);
+  }
+
+  /* ---------- Imported open-source components ---------- */
+
+  const existingProjectNodes = nodes.filter(
+    (node) =>
+      node.provenance !== "open-source" &&
+      node.type !== "cluster" &&
+      node.type !== "project",
+  );
+  for (const integration of project.openSourceIntegrations ?? []) {
+    const clusterId = `cluster:imported:${integration.id}`;
+    const repoLabel = integration.repository.fullName;
+    const shortSha = integration.repository.commitSha.slice(0, 7);
+    let cluster = clusters.find((entry) => entry.id === clusterId);
+    if (!cluster) {
+      cluster = addNode({
+        id: clusterId,
+        name: `Imported · ${repoLabel}`,
+        type: "cluster",
+        category: "integrations",
+        description: `Open-source components imported from ${repoLabel} at commit ${shortSha}.`,
+        status: "confirmed",
+        parentId: projectNode.id,
+        metadata: {
+          Kind: "Open-source imports",
+          Repository: repoLabel,
+          Commit: integration.repository.commitSha.slice(0, 12),
+          Branch: integration.repository.branch,
+          License: integration.license.spdx ?? integration.license.name,
+          "Imported on": integration.appliedAt.slice(0, 10),
+        },
+        source: `Open-source import: ${integration.repository.url}`,
+        provenance: "open-source",
+      });
+      clusters.push(cluster);
+      if (!clusterByCategory.has("integrations")) {
+        clusterByCategory.set("integrations", cluster);
+      }
+      addEdge(
+        projectNode.id,
+        cluster.id,
+        "contains",
+        `Project context: ${cluster.name}`,
+        "open-source",
+        "confirmed",
+      );
+    }
+    const createdIds = new Set(
+      integration.createdNodeIds.map((id) => id.replace(/^node:/, "")),
+    );
+    const importedNodes = new Map<string, ContextNode>();
+    for (const item of canvasNodes) {
+      if (!createdIds.has(item.id)) continue;
+      const properties: Record<string, string> = {};
+      for (const property of (item.properties ?? []).slice(0, 8)) {
+        if (property.key && property.value) {
+          properties[property.key] = shortText(property.value, 90);
+        }
+      }
+      const originalPath = properties["Source path"];
+      const importedPath = properties["Imported file"];
+      const node = addNode({
+        id: `node:${item.id}`,
+        name: item.name,
+        type: CANVAS_NODE_GRAPH_TYPE[item.type] ?? "module",
+        category: "integrations",
+        description: shortText(
+          `Imported open-source component from ${repoLabel} at commit ${shortSha}${originalPath ? ` (source: ${originalPath})` : ""}. ${item.description}`,
+          420,
+        ),
+        status: "confirmed",
+        parentId: cluster.id,
+        metadata: {
+          Provenance: "Imported open-source component",
+          Repository: repoLabel,
+          "Source repository": integration.repository.url,
+          Commit: integration.repository.commitSha.slice(0, 12),
+          ...(originalPath ? { "Original source path": originalPath } : {}),
+          ...(importedPath ? { "Imported file path": importedPath } : {}),
+          License: integration.license.spdx ?? integration.license.name,
+          "Integration date": integration.appliedAt.slice(0, 10),
+          ...(integration.adaptations.length
+            ? { Adaptations: shortText(integration.adaptations[0], 110) }
+            : {}),
+        },
+        source: `Open-source import: ${integration.repository.url}`,
+        provenance: "open-source",
+      });
+      importedNodes.set(`node:${item.id}`, node);
+      canvasGraphNodeId.set(item.id, node.id);
+    }
+    for (const node of importedNodes.values()) {
+      addEdge(
+        cluster.id,
+        node.id,
+        "contains",
+        `Imported from ${repoLabel}`,
+        "open-source",
+        "confirmed",
+      );
+    }
+    /* Relationships created between imported components by the integration. */
+    const createdEdgeIds = new Set(integration.createdEdgeIds);
+    for (const edge of project.edges) {
+      if (!createdEdgeIds.has(edge.id)) continue;
+      const from = canvasGraphNodeId.get(edge.from);
+      const to = canvasGraphNodeId.get(edge.to);
+      if (!from || !to) continue;
+      const inferred = edge.label === "calls (inferred)";
+      addEdge(
+        from,
+        to,
+        inferred ? "calls" : "depends-on",
+        `Imported relationship: ${edge.label ?? "relates to"}`,
+        "open-source",
+        inferred ? "discovered" : "confirmed",
+      );
+    }
+    /* Link imported components to similar existing project areas, marked discovered. */
+    for (const node of importedNodes.values()) {
+      const words = node.name
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((word) => word.length >= 4);
+      if (words.length === 0) continue;
+      const match = existingProjectNodes.find((candidate) => {
+        const name = candidate.name.toLowerCase();
+        return words.some((word) => name.includes(word));
+      });
+      if (match) {
+        addEdge(
+          node.id,
+          match.id,
+          "relates-to",
+          "Name match with an existing project component (not confirmed)",
+          "open-source",
+          "discovered",
+        );
+      }
+    }
   }
 
   /* ---------- Database tables ---------- */

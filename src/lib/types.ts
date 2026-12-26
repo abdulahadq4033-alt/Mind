@@ -188,6 +188,7 @@ export type Project = {
   category?: string;
   workspaces?: import("@/lib/workspaces").WorkspaceDefinition[];
   planning?: import("@/lib/workspaces").ProjectPlanning;
+  openSourceIntegrations?: import("@/lib/opensource/types").OpenSourceIntegration[];
 };
 
 export type TemplateId =

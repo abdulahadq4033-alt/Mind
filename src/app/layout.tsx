@@ -8,6 +8,7 @@ import "./experience.css";
 import "./plan.css";
 import "./welcome.css";
 import "./graph.css";
+import "./opensource.css";
 
 const instrument = Instrument_Sans({
   subsets: ["latin"],

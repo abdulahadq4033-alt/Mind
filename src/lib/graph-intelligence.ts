@@ -67,7 +67,8 @@ const NODE_TYPES: GraphNodeType[] = [
 
 const PROVENANCES: ContextProvenance[] = [
   "user", "ai-proposal", "database-schema", "api-spec", "documentation",
-  "external-research", "codebase", "mcp-agent", "template", "planning",
+  "external-research", "codebase", "mcp-agent", "open-source", "template",
+  "planning",
 ];
 
 const RELATIONSHIPS: ContextRelationship[] = [

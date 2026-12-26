@@ -50,6 +50,14 @@ import {
   applyGraphProposalToProject,
   type GraphChangeProposal,
 } from "@/lib/context-graph";
+import {
+  applyIntegrationToProject,
+  revertIntegrationFromProject,
+} from "@/lib/opensource/apply";
+import type {
+  IntegrationProposal,
+  RepoAnalysis,
+} from "@/lib/opensource/types";
 import { DatabaseEditor } from "@/components/workspace/database-editor";
 import {
   DatabaseInspector,
@@ -98,6 +106,25 @@ const ProjectContextGraph = dynamic(
           </div>
           <span className="mono-label">MAPPING PROJECT CONTEXT</span>
           <span className="pcg-boot-line" aria-hidden="true" />
+        </div>
+      </div>
+    ),
+  },
+);
+
+const OpenSourceExplorer = dynamic(
+  () =>
+    import("@/components/workspace/open-source-explorer").then(
+      (module) => module.OpenSourceExplorer,
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="ose-root" data-ose-state="loading">
+        <div className="ose-boot" role="status" aria-live="polite">
+          <PixelMark />
+          <span className="mono-label">OPENING OPEN SOURCE EXPLORER</span>
+          <span className="ose-boot-line" aria-hidden="true" />
         </div>
       </div>
     ),
@@ -324,6 +351,96 @@ function Workspace({ projectId }: { projectId: string }) {
         note: result.note,
         appliedNodeIds: result.appliedNodeIds,
       };
+    },
+    [reportSaveError, syncHistory, userId],
+  );
+
+  // Persist an approved open-source integration first, then update state.
+  const applyOpenSourceIntegration = useCallback(
+    async (
+      proposal: IntegrationProposal,
+      analysis: RepoAnalysis,
+    ): Promise<{ ok: boolean; note: string }> => {
+      const current = projectRef.current;
+      if (!current || !userId) {
+        return { ok: false, note: "The project is not ready. Try again." };
+      }
+      const result = applyIntegrationToProject(current, proposal, analysis);
+      if (!result.project) {
+        return {
+          ok: false,
+          note: result.note || "The integration cannot be applied to the project data.",
+        };
+      }
+      try {
+        await projectService.saveProject(userId, result.project, {
+          activityKind: "architecture",
+        });
+      } catch (cause) {
+        reportSaveError(cause);
+        return {
+          ok: false,
+          note:
+            cause instanceof Error
+              ? cause.message
+              : "The integration could not be saved.",
+        };
+      }
+      historyRef.current.past.push(current);
+      if (historyRef.current.past.length > 60) historyRef.current.past.shift();
+      historyRef.current.future = [];
+      lastCoalesceRef.current = null;
+      syncHistory();
+      projectRef.current = result.project;
+      setProject(result.project);
+      if (saveErrorRef.current) {
+        saveErrorRef.current = false;
+        setSaveError(false);
+      }
+      return { ok: true, note: result.note };
+    },
+    [reportSaveError, syncHistory, userId],
+  );
+
+  const revertOpenSourceIntegration = useCallback(
+    async (integrationId: string): Promise<{ ok: boolean; note: string }> => {
+      const current = projectRef.current;
+      if (!current || !userId) {
+        return { ok: false, note: "The project is not ready. Try again." };
+      }
+      const result = revertIntegrationFromProject(current, integrationId);
+      if (!result.project) {
+        return {
+          ok: false,
+          note: result.note || "The integration cannot be rolled back.",
+        };
+      }
+      try {
+        await projectService.saveProject(userId, result.project, {
+          activityKind: "architecture",
+        });
+      } catch (cause) {
+        reportSaveError(cause);
+        return {
+          ok: false,
+          note:
+            cause instanceof Error
+              ? cause.message
+              : "The rollback could not be saved.",
+        };
+      }
+      historyRef.current.past.push(current);
+      if (historyRef.current.past.length > 60) historyRef.current.past.shift();
+      historyRef.current.future = [];
+      lastCoalesceRef.current = null;
+      syncHistory();
+      projectRef.current = result.project;
+      setProject(result.project);
+      if (saveErrorRef.current) {
+        saveErrorRef.current = false;
+        setSaveError(false);
+      }
+      return { ok: true, note: result.note };
     },
     [reportSaveError, syncHistory, userId],
   );
@@ -891,7 +1008,7 @@ function Workspace({ projectId }: { projectId: string }) {
         return;
       }
       if (mod || event.altKey) return;
-      if (view === "graph") return;
+      if (view === "graph" || view === "opensource") return;
 
       const target = event.target as HTMLElement | null;
       const inCanvas =
@@ -989,15 +1106,19 @@ function Workspace({ projectId }: { projectId: string }) {
   const workspaces = project?.workspaces ?? [];
   const schemaDriven = workspaces.length > 0;
   const graphActive = view === "graph";
+  const explorerActive = view === "opensource";
   const activeWorkspace = workspaces.find((workspace) => workspace.id === view);
-  const activeType: WorkspaceView = graphActive
+  const activeType: WorkspaceView = graphActive || explorerActive
     ? "architecture"
     : activeWorkspace
       ? activeWorkspace.type
       : (view as WorkspaceView);
   const canvasView: WorkspaceView = schemaDriven ? "architecture" : activeType;
   const hasLens =
-    !graphActive && activeType !== "architecture" && activeType !== "database";
+    !graphActive &&
+    !explorerActive &&
+    activeType !== "architecture" &&
+    activeType !== "database";
   const schemaLensVisible =
     schemaDriven && hasLens && lensOpen && Boolean(activeWorkspace);
   const legacyLensVisible = !schemaDriven && hasLens && lensOpen;
@@ -1308,6 +1429,18 @@ function Workspace({ projectId }: { projectId: string }) {
             >
               <Icon name="relation" size={17} />
             </button>
+            <button
+              type="button"
+              className={cx("mws-rail-btn", explorerActive && "is-active")}
+              onClick={() => switchView("opensource")}
+              aria-label="Open Source Explorer"
+              aria-pressed={explorerActive}
+              data-mws-view="opensource"
+              data-tip="Open Source Explorer"
+              data-tip-pos="right"
+            >
+              <Icon name="source" size={17} />
+            </button>
             <span className="mws-rail-rule" aria-hidden="true" />
             {tabItems.map((entry) => (
               <button
@@ -1339,7 +1472,15 @@ function Workspace({ projectId }: { projectId: string }) {
           </nav>
 
           <div className="mws-stage">
-            {graphActive ? (
+            {explorerActive ? (
+              <OpenSourceExplorer
+                project={project}
+                onApplyIntegration={applyOpenSourceIntegration}
+                onRevertIntegration={revertOpenSourceIntegration}
+                onOpenView={switchView}
+                onToast={setToast}
+              />
+            ) : graphActive ? (
               <GraphErrorBoundary
                 key={graphKey}
                 onRetry={() => setGraphKey((value) => value + 1)}
