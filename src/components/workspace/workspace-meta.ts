@@ -136,6 +136,13 @@ export const VIEW_NODE_TYPES: Record<WorkspaceView, NodeType[]> = {
   security: ["auth", "api", "infra", "database"],
   infrastructure: ["infra", "database", "external", "ai"],
   documentation: [],
+  ai: ["ai", "backend", "database", "external"],
+  auth: ["auth", "api", "backend", "frontend"],
+  frontend: ["frontend", "api", "backend"],
+  testing: ["infra", "backend", "ai"],
+  integrations: ["external", "api", "backend"],
+  monitoring: ["infra", "backend", "database"],
+  custom: ALL_NODE_TYPES,
 };
 
 export const VIEW_LABELS: Record<WorkspaceView, string> = {
@@ -145,6 +152,13 @@ export const VIEW_LABELS: Record<WorkspaceView, string> = {
   security: "Security",
   infrastructure: "Infrastructure",
   documentation: "Documentation",
+  ai: "AI / ML",
+  auth: "Authentication",
+  frontend: "Frontend",
+  testing: "Testing",
+  integrations: "Integrations",
+  monitoring: "Monitoring",
+  custom: "Custom",
 };
 
 export function clamp(value: number, min: number, max: number): number {

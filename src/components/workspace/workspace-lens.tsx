@@ -12,6 +12,13 @@ const VIEW_ICONS: Record<Exclude<WorkspaceView, "architecture">, IconName> = {
   security: "shield",
   infrastructure: "cloud",
   documentation: "book",
+  ai: "spark",
+  auth: "key",
+  frontend: "layout",
+  testing: "check",
+  integrations: "link",
+  monitoring: "eye",
+  custom: "box",
 };
 
 const VIEW_TITLES: Record<Exclude<WorkspaceView, "architecture">, string> = {
@@ -20,6 +27,13 @@ const VIEW_TITLES: Record<Exclude<WorkspaceView, "architecture">, string> = {
   security: "Security posture",
   infrastructure: "Runtime map",
   documentation: "Working notes",
+  ai: "AI pipeline",
+  auth: "Identity and access",
+  frontend: "Interface map",
+  testing: "Test coverage",
+  integrations: "Connected services",
+  monitoring: "Signals and alerts",
+  custom: "Workspace notes",
 };
 
 function LensEmpty({ text }: { text: string }) {

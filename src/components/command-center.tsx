@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AnimatePresence,
   MotionConfig,
@@ -13,8 +13,9 @@ import { Icon, type IconName } from "@/components/icon";
 import { IntegrationsPanel } from "@/components/integrations-panel";
 import { MiniArchitecture } from "@/components/mini-architecture";
 import { ProfileMenu } from "@/components/profile-menu";
+import { CreateProjectExperience } from "@/components/create-project-experience";
+import { WorkspaceWelcome } from "@/components/workspace-welcome";
 import {
-  CreateProjectDialog,
   DeleteProjectDialog,
   RenameProjectDialog,
 } from "@/components/project-dialogs";
@@ -29,6 +30,8 @@ import {
   type Preferences,
 } from "@/lib/preferences";
 import { useProjectData } from "@/lib/use-project-data";
+import { planningService, type PlanningStatus } from "@/lib/planning-service";
+import type { PlanningProposal } from "@/lib/workspaces";
 import {
   BLANK_TEMPLATE,
   TEMPLATES,
@@ -389,10 +392,21 @@ function SettingsView() {
     loadPreferences(user?.id ?? ""),
   );
   const [prefsSaved, setPrefsSaved] = useState(false);
+  const [planner, setPlanner] = useState<PlanningStatus | null>(null);
   const [message, setMessage] = useState<{
     tone: "success" | "error";
     text: string;
   } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void planningService.status().then((result) => {
+      if (active) setPlanner(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setName(user?.name ?? "");
@@ -604,9 +618,17 @@ function SettingsView() {
           </div>
           <div>
             <dt>Mind planning</dt>
-            <dd>Not connected</dd>
+            <dd>
+              {planner ? planner.label : "Checking…"}
+              {planner?.mode === "local" ? " · no AI model connected" : ""}
+            </dd>
+          </div>
+          <div>
+            <dt>Planning research</dt>
+            <dd>{planner ? planner.research : "Checking…"}</dd>
           </div>
         </dl>
+        {planner && <p className="cc-setting-note">{planner.note}</p>}
       </section>
 
       <section className="cc-setting cc-setting-session">
@@ -648,6 +670,7 @@ export function CommandCenter({ view }: { view: CommandView }) {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createTemplate, setCreateTemplate] = useState<TemplateId>("blank");
+  const [welcomeProposal, setWelcomeProposal] = useState<PlanningProposal | null>(null);
   const [renameTarget, setRenameTarget] = useState<Project | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
 
@@ -736,6 +759,23 @@ export function CommandCenter({ view }: { view: CommandView }) {
     setCreateOpen(false);
     router.push(`/app/project/${project.id}`);
   };
+
+  const handleApprove = useCallback((proposal: PlanningProposal) => {
+    setCreateOpen(false);
+    setWelcomeProposal(proposal);
+  }, []);
+
+  const handleWelcomeReady = useCallback(
+    (project: Project) => {
+      router.push(`/app/project/${project.id}`);
+    },
+    [router],
+  );
+
+  const handleWelcomeExit = useCallback(() => {
+    setWelcomeProposal(null);
+    void reload();
+  }, [reload]);
 
   const handleRenamed = (project: Project) => {
     setRenameTarget(null);
@@ -1065,13 +1105,22 @@ export function CommandCenter({ view }: { view: CommandView }) {
         )}
       </motion.main>
 
-      <CreateProjectDialog
+      <CreateProjectExperience
         open={createOpen}
         initialTemplate={createTemplate}
         userId={user.id}
         onClose={() => setCreateOpen(false)}
         onCreated={handleCreated}
+        onApprove={handleApprove}
       />
+      {welcomeProposal && (
+        <WorkspaceWelcome
+          proposal={welcomeProposal}
+          userId={user.id}
+          onReady={handleWelcomeReady}
+          onExit={handleWelcomeExit}
+        />
+      )}
       <RenameProjectDialog
         project={renameTarget}
         userId={user.id}

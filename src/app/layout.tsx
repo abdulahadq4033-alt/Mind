@@ -4,6 +4,9 @@ import { AuthProvider } from "@/lib/auth-context";
 import "./globals.css";
 import "./app.css";
 import "./workspace.css";
+import "./experience.css";
+import "./plan.css";
+import "./welcome.css";
 
 const instrument = Instrument_Sans({
   subsets: ["latin"],
@@ -49,6 +52,14 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${instrument.variable} ${geistMono.variable}`}>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "(function(){try{if(sessionStorage.getItem('mind.brand.preloader.v1')==='1'){document.documentElement.dataset.preloader='seen';}}catch(e){}})();",
+          }}
+        />
+      </head>
       <body>
         <AuthProvider>{children}</AuthProvider>
       </body>

@@ -22,10 +22,7 @@ import { DeleteProjectDialog } from "@/components/project-dialogs";
 import { ProfileMenu } from "@/components/profile-menu";
 import { PixelMark, cx, EASE_OUT } from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
-import {
-  ServiceNotConfiguredError,
-  planningService,
-} from "@/lib/planning-service";
+import { PlanningServiceError, planningService } from "@/lib/planning-service";
 import { projectService } from "@/lib/project-service";
 import { deriveSchema } from "@/lib/schema";
 import { makeId } from "@/lib/seed";
@@ -54,6 +51,12 @@ import {
 } from "@/components/workspace/database-inspector";
 import { WorkspaceInspector } from "@/components/workspace/workspace-inspector";
 import { WorkspaceLens } from "@/components/workspace/workspace-lens";
+import { SchemaWorkspaceLens } from "@/components/workspace/workspace-schema-lens";
+import {
+  WORKSPACE_TYPE_META,
+  applyRefinedProposal,
+  proposalFromProject,
+} from "@/lib/workspaces";
 import {
   ShareDialog,
   WorkspaceSettingsDialog,
@@ -138,7 +141,7 @@ function Workspace({ projectId }: { projectId: string }) {
   const [dbSelection, setDbSelection] = useState<DbSelection>(null);
   const [dbInspectorOpen, setDbInspectorOpen] = useState(false);
 
-  const [view, setView] = useState<WorkspaceView>("architecture");
+  const [view, setView] = useState<string>("architecture");
   const [tool, setToolState] = useState<CanvasTool>("select");
   const [addType, setAddType] = useState<NodeType>("backend");
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -292,7 +295,7 @@ function Workspace({ projectId }: { projectId: string }) {
         setToolState("select");
         setPaletteOpen(false);
         setLensOpen(true);
-        setView("architecture");
+        setView(loaded.workspaces?.[0]?.id ?? "architecture");
         setLoading(false);
         document.title = `${loaded.name} — Mind`;
       })
@@ -335,7 +338,10 @@ function Workspace({ projectId }: { projectId: string }) {
   useEffect(() => {
     dbViewportRef.current = dbViewport;
     if (loading || !userId || !projectRef.current) return;
-    if (view !== "database" || needsDbFit) return;
+    const currentType = projectRef.current?.workspaces?.length
+      ? (projectRef.current.workspaces.find((workspace) => workspace.id === view)?.type ?? "architecture")
+      : view;
+    if (currentType !== "database" || needsDbFit) return;
     dbVisitedRef.current = true;
     const timer = window.setTimeout(() => {
       const current = projectRef.current;
@@ -480,6 +486,31 @@ function Workspace({ projectId }: { projectId: string }) {
           },
         }),
         { activity: "planning", history: "coalesce", historyKey: `doc:${docId}` },
+      );
+    },
+    [apply],
+  );
+
+  const updateWorkspaceSection = useCallback(
+    (workspaceId: string, sectionId: string, body: string) => {
+      apply(
+        (previous) => ({
+          ...previous,
+          workspaces: previous.workspaces?.map((workspace) =>
+            workspace.id === workspaceId
+              ? {
+                  ...workspace,
+                  initialData: {
+                    ...workspace.initialData,
+                    sections: workspace.initialData.sections.map((section) =>
+                      section.id === sectionId ? { ...section, body } : section,
+                    ),
+                  },
+                }
+              : workspace,
+          ),
+        }),
+        { activity: "planning", history: "coalesce", historyKey: `ws:${workspaceId}:${sectionId}` },
       );
     },
     [apply],
@@ -848,7 +879,7 @@ function Workspace({ projectId }: { projectId: string }) {
     undo,
   ]);
 
-  const switchView = (next: WorkspaceView) => {
+  const switchView = (next: string) => {
     setView(next);
     setLensOpen(true);
     setPaletteOpen(false);
@@ -861,9 +892,34 @@ function Workspace({ projectId }: { projectId: string }) {
   };
 
   const hint = tool === "select" ? "" : toolHint(tool, addType);
-  const currentLens = VIEW_ITEMS.find((entry) => entry.id === view);
-  const lensVisible =
-    view !== "architecture" && view !== "database" && lensOpen;
+  const workspaces = project?.workspaces ?? [];
+  const schemaDriven = workspaces.length > 0;
+  const activeWorkspace = workspaces.find((workspace) => workspace.id === view);
+  const activeType: WorkspaceView = activeWorkspace
+    ? activeWorkspace.type
+    : (view as WorkspaceView);
+  const canvasView: WorkspaceView = schemaDriven ? "architecture" : activeType;
+  const hasLens = activeType !== "architecture" && activeType !== "database";
+  const schemaLensVisible =
+    schemaDriven && hasLens && lensOpen && Boolean(activeWorkspace);
+  const legacyLensVisible = !schemaDriven && hasLens && lensOpen;
+  const lensVisible = schemaLensVisible || legacyLensVisible;
+  const currentLens = schemaDriven
+    ? activeWorkspace
+      ? {
+          id: activeWorkspace.id,
+          label: activeWorkspace.name,
+          icon: WORKSPACE_TYPE_META[activeWorkspace.type].icon,
+        }
+      : undefined
+    : VIEW_ITEMS.find((entry) => entry.id === view);
+  const tabItems = schemaDriven
+    ? workspaces.map((workspace) => ({
+        id: workspace.id,
+        label: workspace.name,
+        icon: WORKSPACE_TYPE_META[workspace.type].icon,
+      }))
+    : VIEW_ITEMS;
   const hasSelection = selectedIds.length > 0;
 
   if (loading) {
@@ -908,7 +964,7 @@ function Workspace({ projectId }: { projectId: string }) {
   }
 
   const schema = project.schema ?? deriveSchema(project.plan);
-  const dbActive = view === "database";
+  const dbActive = activeType === "database";
   const panelOpen = dbActive
     ? dbInspectorOpen && Boolean(dbSelection)
     : inspectorOpen;
@@ -975,19 +1031,36 @@ function Workspace({ projectId }: { projectId: string }) {
     event.preventDefault();
     const prompt = planPrompt.trim();
     if (!prompt || planBusy) return;
+    const proposal = proposalFromProject(project);
+    if (!proposal) {
+      setPlanNotice({
+        tone: "info",
+        text: "This project uses a template layout. Natural-language workspace changes are available for projects created with Mind planning.",
+      });
+      return;
+    }
     setPlanBusy(true);
     setPlanNotice(null);
     try {
-      await planningService.refine({ projectId: project.id, prompt });
-      setPlanNotice({
-        tone: "info",
-        text: "The planning service is connected, but canvas suggestions are not wired yet.",
-      });
+      const result = await planningService.refinePlan(proposal, prompt);
+      const added = result.proposal.workspaces.find(
+        (workspace) =>
+          !(project.workspaces ?? []).some((existing) => existing.id === workspace.id),
+      );
+      apply(
+        (previous) => applyRefinedProposal(previous, result.proposal, result.note),
+        { activity: "planning" },
+      );
+      setPlanPrompt("");
+      if (added) {
+        switchView(added.id);
+      }
+      setPlanNotice({ tone: "info", text: result.note });
     } catch (cause) {
       setPlanNotice({
-        tone: cause instanceof ServiceNotConfiguredError ? "info" : "error",
+        tone: "error",
         text:
-          cause instanceof Error
+          cause instanceof PlanningServiceError
             ? cause.message
             : "Mind planning is not available right now.",
       });
@@ -1125,7 +1198,7 @@ function Workspace({ projectId }: { projectId: string }) {
 
         <nav className="mws-tabs" aria-label="Planning views">
           <div className="mws-tabs-inner">
-            {VIEW_ITEMS.map((entry) => (
+            {tabItems.map((entry) => (
               <button
                 key={entry.id}
                 type="button"
@@ -1172,7 +1245,7 @@ function Workspace({ projectId }: { projectId: string }) {
               projectId={project.id}
               items={project.items}
               edges={project.edges}
-              view={view}
+              view={canvasView}
               tool={tool}
               addType={addType}
               selectedIds={selectedIds}
@@ -1286,10 +1359,21 @@ function Workspace({ projectId }: { projectId: string }) {
           )}
 
           <AnimatePresence>
-            {view !== "architecture" && view !== "database" && lensOpen && (
+            {schemaLensVisible && activeWorkspace && (
+              <SchemaWorkspaceLens
+                key={activeWorkspace.id}
+                definition={activeWorkspace}
+                project={project}
+                onClose={() => setLensOpen(false)}
+                onUpdateSection={(sectionId, body) =>
+                  updateWorkspaceSection(activeWorkspace.id, sectionId, body)
+                }
+              />
+            )}
+            {legacyLensVisible && (
               <WorkspaceLens
                 key={view}
-                view={view as LensView}
+                view={activeType as LensView}
                 project={project}
                 onClose={() => setLensOpen(false)}
                 onUpdateDoc={updateDoc}
@@ -1297,14 +1381,16 @@ function Workspace({ projectId }: { projectId: string }) {
             )}
           </AnimatePresence>
 
-          {view !== "architecture" && view !== "database" && !lensOpen && (
+          {hasLens && !lensOpen && (
             <button
               type="button"
               className="mws-lens-reopen"
               onClick={() => setLensOpen(true)}
             >
               <Icon name={currentLens?.icon ?? "layers"} size={14} />
-              {VIEW_LABELS[view]} details
+              {schemaDriven
+                ? `${activeWorkspace?.name ?? "Workspace"} details`
+                : `${VIEW_LABELS[activeType]} details`}
             </button>
           )}
 

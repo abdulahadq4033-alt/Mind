@@ -29,7 +29,7 @@ export function Modal({
   description?: ReactNode;
   children?: ReactNode;
   footer?: ReactNode;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "xl";
   initialFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const [mounted, setMounted] = useState(false);
@@ -125,6 +125,7 @@ export function Modal({
               "modal-panel",
               size === "sm" && "is-sm",
               size === "lg" && "is-lg",
+              size === "xl" && "is-xl",
             )}
             role="dialog"
             aria-modal="true"

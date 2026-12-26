@@ -185,6 +185,9 @@ export type Project = {
   viewport?: CanvasViewport;
   schema?: DatabaseSchema;
   schemaViewport?: CanvasViewport;
+  category?: string;
+  workspaces?: import("@/lib/workspaces").WorkspaceDefinition[];
+  planning?: import("@/lib/workspaces").ProjectPlanning;
 };
 
 export type TemplateId =
@@ -212,7 +215,14 @@ export type WorkspaceView =
   | "apis"
   | "security"
   | "infrastructure"
-  | "documentation";
+  | "documentation"
+  | "ai"
+  | "auth"
+  | "frontend"
+  | "testing"
+  | "integrations"
+  | "monitoring"
+  | "custom";
 
 export type CanvasTool =
   | "select"

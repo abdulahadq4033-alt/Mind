@@ -14,6 +14,10 @@ import type {
   Project,
   TemplateId,
 } from "@/lib/types";
+import type {
+  ProjectPlanning,
+  WorkspaceDefinition,
+} from "@/lib/workspaces";
 
 type UserWorkspace = {
   projects: Project[];
@@ -144,13 +148,21 @@ export const projectService = {
 
   async createProject(
     userId: string,
-    input: { name: string; description: string; templateId: TemplateId },
+    input: {
+      name: string;
+      description: string;
+      templateId: TemplateId;
+      category?: string;
+      workspaces?: WorkspaceDefinition[];
+      planning?: ProjectPlanning;
+    },
   ): Promise<Project> {
     const store = readStore();
     const workspace = ensureWorkspace(store, userId);
     const template = getTemplate(input.templateId);
     const content = buildTemplate(input.templateId);
     const now = new Date().toISOString();
+    const category = input.category?.trim();
     const project: Project = {
       id: makeId(slugify(input.name)),
       name: input.name.trim(),
@@ -164,6 +176,9 @@ export const projectService = {
       edges: content.edges,
       plan: content.plan,
       schema: deriveSchema(content.plan),
+      ...(category ? { category } : {}),
+      ...(input.workspaces?.length ? { workspaces: input.workspaces } : {}),
+      ...(input.planning ? { planning: input.planning } : {}),
     };
     workspace.projects.unshift(project);
     pushActivity(workspace, project.id, project.name, "planning", false);

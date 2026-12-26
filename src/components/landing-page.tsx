@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { MotionConfig } from "motion/react";
 import { AccessDialog } from "@/components/access-dialog";
+import { BrandPreloader } from "@/components/brand-preloader";
 import { ContextGraphSection } from "@/components/context-graph-section";
 import { FinalCta } from "@/components/final-cta";
 import { HandoffSection } from "@/components/handoff-section";
@@ -19,6 +20,7 @@ export function LandingPage() {
 
   return (
     <MotionConfig reducedMotion="user">
+      <BrandPreloader />
       <a className="skip-link" href="#main">
         Skip to content
       </a>
