@@ -306,6 +306,96 @@
   color: var(--paper);
 }
 
+/* ---------- Workspace body: icon rail + stage ---------- */
+
+.mws-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.mws-rail {
+  position: relative;
+  z-index: 36;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 56px;
+  padding: 12px 0 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: #0a0a0a;
+  scrollbar-width: none;
+}
+
+.mws-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.mws-rail-btn {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 3px;
+  color: #83827c;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease,
+    transform 0.18s var(--ease);
+}
+
+.mws-rail-btn:hover {
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--paper);
+}
+
+.mws-rail-btn:active {
+  transform: scale(0.96);
+}
+
+.mws-rail-btn.is-active {
+  background: rgba(246, 244, 238, 0.09);
+  color: var(--paper);
+}
+
+.mws-rail-btn.is-active::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: 50%;
+  width: 2px;
+  height: 18px;
+  background: var(--paper);
+  transform: translateY(-50%);
+}
+
+.mws-rail-rule {
+  flex: none;
+  width: 18px;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+.mws-rail-spacer {
+  flex: 1;
+  min-height: 8px;
+}
+
+.mws-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* ---------- Planning view tabs ---------- */
 
 .mws-tabs {
@@ -2441,6 +2531,24 @@
 
   .mws-lens {
     max-height: calc(58% - 42px);
+  }
+}
+
+@media (max-width: 760px) {
+  .mws-rail {
+    width: 48px;
+    gap: 2px;
+    padding: 10px 0 8px;
+  }
+
+  .mws-rail-btn {
+    width: 34px;
+    height: 36px;
+  }
+
+  .mws-rail-btn.is-active::before {
+    left: -7px;
+    height: 16px;
   }
 }
 

@@ -61,7 +61,11 @@ export type IconName =
   | "book"
   | "key"
   | "relation"
-  | "sliders";
+  | "sliders"
+  | "maximize"
+  | "minimize"
+  | "rotate-ccw"
+  | "minus";
 
 const dot = (cx: number, cy: number, r = 0.85) => (
   <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} fill="currentColor" stroke="none" />
@@ -320,6 +324,19 @@ const ICONS: Record<IconName, ReactNode> = {
       <path d="M3.8 5.5h12.4M3.8 10h12.4M3.8 14.5h12.4M7.4 3.8v3.4M13 8.3v3.4M9 12.8v3.4" />
     </>
   ),
+  maximize: (
+    <path d="M11.5 4H16v4.5M16 4l-5 5M8.5 16H4v-4.5M4 16l5-5" />
+  ),
+  minimize: (
+    <path d="M16 9.5h-4.5V5M11.5 9.5l4.5-4.5M4 10.5h4.5V15M8.5 10.5 4 15" />
+  ),
+  "rotate-ccw": (
+    <>
+      <path d="M4.2 8.2A6.4 6.4 0 1 1 4 12" />
+      <path d="M4.2 4.6v3.9h3.9" />
+    </>
+  ),
+  minus: <path d="M4.5 10h11" />,
 };
 
 export function Icon({

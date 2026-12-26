@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
@@ -43,7 +44,12 @@ import type {
   ProjectStatus,
   WorkspaceView,
 } from "@/lib/types";
+import { GraphErrorBoundary } from "@/components/workspace/pcg-boundary";
 import { WorkspaceCanvas } from "@/components/workspace/workspace-canvas";
+import {
+  applyGraphProposalToProject,
+  type GraphChangeProposal,
+} from "@/lib/context-graph";
 import { DatabaseEditor } from "@/components/workspace/database-editor";
 import {
   DatabaseInspector,
@@ -75,6 +81,28 @@ import {
   getBounds,
   toolHint,
 } from "@/components/workspace/workspace-meta";
+
+const ProjectContextGraph = dynamic(
+  () =>
+    import("@/components/workspace/project-context-graph").then(
+      (module) => module.ProjectContextGraph,
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="pcg-root" data-graph-loading="true">
+        <div className="pcg-boot" role="status" aria-live="polite">
+          <div className="pcg-boot-brand">
+            <PixelMark />
+            <span>mind</span>
+          </div>
+          <span className="mono-label">MAPPING PROJECT CONTEXT</span>
+          <span className="pcg-boot-line" aria-hidden="true" />
+        </div>
+      </div>
+    ),
+  },
+);
 
 type LensView = Exclude<WorkspaceView, "architecture">;
 type ItemMove = { id: string; x: number; y: number };
@@ -141,7 +169,8 @@ function Workspace({ projectId }: { projectId: string }) {
   const [dbSelection, setDbSelection] = useState<DbSelection>(null);
   const [dbInspectorOpen, setDbInspectorOpen] = useState(false);
 
-  const [view, setView] = useState<string>("architecture");
+  const [view, setView] = useState<string>("graph");
+  const [graphKey, setGraphKey] = useState(0);
   const [tool, setToolState] = useState<CanvasTool>("select");
   const [addType, setAddType] = useState<NodeType>("backend");
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -248,6 +277,57 @@ function Workspace({ projectId }: { projectId: string }) {
     [persist, syncHistory],
   );
 
+  // Persist an approved graph proposal first. The graph updates only after the
+  // save succeeds, so a failed save never shows unconfirmed architecture.
+  const applyGraphProposal = useCallback(
+    async (
+      proposal: GraphChangeProposal,
+    ): Promise<{ ok: boolean; note: string; appliedNodeIds?: string[] }> => {
+      const current = projectRef.current;
+      if (!current || !userId) {
+        return { ok: false, note: "The project is not ready. Try again." };
+      }
+      const result = applyGraphProposalToProject(current, proposal);
+      if (!result.project) {
+        return {
+          ok: false,
+          note: result.note || "This change cannot be applied to the project data.",
+        };
+      }
+      try {
+        await projectService.saveProject(userId, result.project, {
+          activityKind: "architecture",
+        });
+      } catch (cause) {
+        reportSaveError(cause);
+        return {
+          ok: false,
+          note:
+            cause instanceof Error
+              ? cause.message
+              : "The change could not be saved.",
+        };
+      }
+      historyRef.current.past.push(current);
+      if (historyRef.current.past.length > 60) historyRef.current.past.shift();
+      historyRef.current.future = [];
+      lastCoalesceRef.current = null;
+      syncHistory();
+      projectRef.current = result.project;
+      setProject(result.project);
+      if (saveErrorRef.current) {
+        saveErrorRef.current = false;
+        setSaveError(false);
+      }
+      return {
+        ok: true,
+        note: result.note,
+        appliedNodeIds: result.appliedNodeIds,
+      };
+    },
+    [reportSaveError, syncHistory, userId],
+  );
+
   // Load the project.
   useEffect(() => {
     if (!userId) return;
@@ -295,7 +375,7 @@ function Workspace({ projectId }: { projectId: string }) {
         setToolState("select");
         setPaletteOpen(false);
         setLensOpen(true);
-        setView(loaded.workspaces?.[0]?.id ?? "architecture");
+        setView("graph");
         setLoading(false);
         document.title = `${loaded.name} — Mind`;
       })
@@ -811,6 +891,7 @@ function Workspace({ projectId }: { projectId: string }) {
         return;
       }
       if (mod || event.altKey) return;
+      if (view === "graph") return;
 
       const target = event.target as HTMLElement | null;
       const inCanvas =
@@ -877,6 +958,7 @@ function Workspace({ projectId }: { projectId: string }) {
     selectedIds.length,
     tool,
     undo,
+    view,
   ]);
 
   const switchView = (next: string) => {
@@ -891,15 +973,31 @@ function Workspace({ projectId }: { projectId: string }) {
     setDbInspectorOpen(false);
   };
 
+  const startPlanningFromGraph = () => {
+    const workspaces = projectRef.current?.workspaces ?? [];
+    const target =
+      workspaces.find((workspace) => workspace.type === "architecture")?.id ??
+      workspaces[0]?.id ??
+      "architecture";
+    switchView(target);
+    window.setTimeout(() => {
+      document.querySelector<HTMLInputElement>(".mws-command input")?.focus();
+    }, 90);
+  };
+
   const hint = tool === "select" ? "" : toolHint(tool, addType);
   const workspaces = project?.workspaces ?? [];
   const schemaDriven = workspaces.length > 0;
+  const graphActive = view === "graph";
   const activeWorkspace = workspaces.find((workspace) => workspace.id === view);
-  const activeType: WorkspaceView = activeWorkspace
-    ? activeWorkspace.type
-    : (view as WorkspaceView);
+  const activeType: WorkspaceView = graphActive
+    ? "architecture"
+    : activeWorkspace
+      ? activeWorkspace.type
+      : (view as WorkspaceView);
   const canvasView: WorkspaceView = schemaDriven ? "architecture" : activeType;
-  const hasLens = activeType !== "architecture" && activeType !== "database";
+  const hasLens =
+    !graphActive && activeType !== "architecture" && activeType !== "database";
   const schemaLensVisible =
     schemaDriven && hasLens && lensOpen && Boolean(activeWorkspace);
   const legacyLensVisible = !schemaDriven && hasLens && lensOpen;
@@ -1196,24 +1294,65 @@ function Workspace({ projectId }: { projectId: string }) {
           </div>
         </header>
 
-        <nav className="mws-tabs" aria-label="Planning views">
-          <div className="mws-tabs-inner">
+        <div className="mws-body">
+          <nav className="mws-rail" aria-label="Project views">
+            <button
+              type="button"
+              className={cx("mws-rail-btn", graphActive && "is-active")}
+              onClick={() => switchView("graph")}
+              aria-label="Context Graph"
+              aria-pressed={graphActive}
+              data-mws-view="graph"
+              data-tip="Context Graph"
+              data-tip-pos="right"
+            >
+              <Icon name="relation" size={17} />
+            </button>
+            <span className="mws-rail-rule" aria-hidden="true" />
             {tabItems.map((entry) => (
               <button
                 key={entry.id}
                 type="button"
-                className={cx("mws-tab", view === entry.id && "is-active")}
+                className={cx("mws-rail-btn", view === entry.id && "is-active")}
                 onClick={() => switchView(entry.id)}
+                aria-label={entry.label}
                 aria-pressed={view === entry.id}
                 data-mws-view={entry.id}
+                data-tip={entry.label}
+                data-tip-pos="right"
               >
-                <Icon name={entry.icon} size={15} />
-                <span>{entry.label}</span>
+                <Icon name={entry.icon} size={17} />
               </button>
             ))}
-          </div>
-        </nav>
+            <span className="mws-rail-spacer" aria-hidden="true" />
+            <button
+              type="button"
+              className="mws-rail-btn"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Project settings"
+              data-mws-view="settings"
+              data-tip="Project settings"
+              data-tip-pos="right"
+            >
+              <Icon name="settings" size={17} />
+            </button>
+          </nav>
 
+          <div className="mws-stage">
+            {graphActive ? (
+              <GraphErrorBoundary
+                key={graphKey}
+                onRetry={() => setGraphKey((value) => value + 1)}
+              >
+                <ProjectContextGraph
+                  project={project}
+                  onOpenView={switchView}
+                  onApplyProposal={applyGraphProposal}
+                  onStartPlanning={startPlanningFromGraph}
+                  onToast={setToast}
+                />
+              </GraphErrorBoundary>
+            ) : (
         <div
           className={cx(
             "mws-canvas-area",
@@ -1488,6 +1627,9 @@ function Workspace({ projectId }: { projectId: string }) {
                 )}
               </button>
             </form>
+          </div>
+        </div>
+            )}
           </div>
         </div>
 
