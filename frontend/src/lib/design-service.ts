@@ -1,4 +1,4 @@
-import { apiRequest } from "@/lib/api-client";
+import { ApiError, apiRequest } from "@/lib/api-client";
 import { resolveWorkspaceId } from "@/lib/project-service";
 import type {
   DesignAskResponse,
@@ -118,6 +118,27 @@ export const designService = {
   },
 
   async ask(record: DesignRecord, question: string, profile: DesignProjectProfile | null): Promise<DesignAskResponse> {
+    if (record.userId && record.projectId) {
+      try {
+        const workspaceId = await resolveWorkspaceId(record.userId);
+        return await apiRequest<DesignAskResponse>(
+          `/api/v1/workspaces/${workspaceId}/projects/${record.projectId}/designs/ask`,
+          {
+            method: "POST",
+            body: {
+              design_id: record.id,
+              question,
+              spec: record.spec,
+              profile,
+            },
+          },
+        );
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status !== 503) {
+          throw new DesignServiceError(cause.message, cause.status);
+        }
+      }
+    }
     const data = await requestJson<{ result: DesignAskResponse }>("/api/designs/ask", {
       method: "POST",
       body: JSON.stringify({ id: record.id, projectId: record.projectId, userId: record.userId, question, profile }),

@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     local_model_name: str = Field(default="llama3.2")
     inference_timeout_seconds: float = Field(default=30.0)
     inference_max_retries: int = Field(default=2)
+    inference_max_input_tokens: int = Field(default=5500)
+    inference_reserved_output_tokens: int = Field(default=1200)
+    inference_max_payload_bytes: int = Field(default=22000)
 
     # Optional external integrations (validated if configured, never block startup when unset)
     github_token: str | None = Field(default=None)

@@ -17,6 +17,12 @@ from mind.domain.errors import (
     RateLimitError,
     ValidationFailedError,
 )
+from mind.inference.context_budget import (
+    ContextManager,
+    ContextSection,
+    compress_history,
+    deduplicate_records,
+)
 from mind.inference.port import TaskType
 from mind.inference.routing import StaticRouter
 from mind.repositories.integrations import IntegrationRepository
@@ -420,38 +426,19 @@ class OpenSourceService:
         license_info: dict[str, Any] = raw_license if isinstance(raw_license, dict) else {}
         raw_nodes_list = resolved_analysis.get("nodes")
         raw_nodes: list[Any] = raw_nodes_list if isinstance(raw_nodes_list, list) else []
-        node_summaries = [
-            {
-                "id": n.get("id"),
-                "name": n.get("name"),
-                "type": n.get("type"),
-                "path": n.get("filePath") or n.get("path"),
-            }
-            for n in raw_nodes[:45]
-            if isinstance(n, dict)
-        ]
-
-        context_pack = {
-            "repository": {
-                "owner": owner,
-                "name": repo,
-                "commit_sha": commit_sha,
-                "description": repo_meta.get("description", ""),
-                "language": repo_meta.get("language", ""),
-                "stack": stack_info,
-                "license": license_info,
-            },
-            "current_mind_project": {
-                "name": project.name,
-                "description": project.description,
-                "template_id": project.template_id,
-                "profile": project_profile or {},
-            },
-            "selected_node_id": selected_node_id,
-            "graph_nodes_sample": node_summaries,
-            "retrieved_file_excerpts": excerpts,
-            "conversation_history": history[-6:],
-        }
+        node_summaries = deduplicate_records(
+            [
+                {
+                    "id": n.get("id"),
+                    "name": n.get("name"),
+                    "type": n.get("type"),
+                    "path": n.get("filePath") or n.get("path"),
+                }
+                for n in raw_nodes[:45]
+                if isinstance(n, dict)
+            ],
+            ("id",),
+        )
 
         system_prompt = (
             "You are Mind's Repository Assistant inside the Open Source Explorer. "
@@ -465,14 +452,46 @@ class OpenSourceService:
             "citations (array of {path, lineStart, label, nodeId}), "
             "followUps (array of 2-3 short follow-up questions)."
         )
-        user_prompt = (
-            f"Repository Context:\n{json.dumps(context_pack, ensure_ascii=False)}\n\n"
-            f"Question: {cleaned_question}"
-        )
-        completion = selection.provider.complete(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
+        ctx_mgr = ContextManager()
+        sections = [
+            ContextSection(
+                name="repository",
+                priority=1,
+                data={
+                    "owner": owner,
+                    "name": repo,
+                    "commit_sha": commit_sha,
+                    "description": str(repo_meta.get("description", ""))[:300],
+                    "language": repo_meta.get("language", ""),
+                    "stack": stack_info,
+                    "license": license_info,
+                },
+            ),
+            ContextSection(name="selected_node_id", priority=1, data=selected_node_id),
+            ContextSection(name="retrieved_file_excerpts", priority=2, data=excerpts),
+            ContextSection(name="graph_nodes_sample", priority=2, data=node_summaries),
+            ContextSection(
+                name="current_mind_project",
+                priority=3,
+                data={
+                    "name": project.name,
+                    "description": project.description[:300],
+                    "template_id": project.template_id,
+                    "profile": project_profile or {},
+                },
+            ),
+            ContextSection(
+                name="conversation_history",
+                priority=3,
+                data=compress_history(history),
+            ),
+        ]
+        completion, _budgeted = ctx_mgr.complete_with_budget(
+            provider=selection.provider,
             model=selection.model,
+            system_prompt=system_prompt,
+            user_question=cleaned_question,
+            sections=sections,
         )
         try:
             parsed = json.loads(completion.content)

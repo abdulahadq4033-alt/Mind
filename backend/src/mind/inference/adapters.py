@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from mind.config import Settings
-from mind.domain.errors import ProviderError, RateLimitError
+from mind.domain.errors import PayloadTooLargeError, ProviderError, RateLimitError
 from mind.inference.port import InferenceProvider, ProviderResponse, ProviderTarget
 
 
@@ -64,10 +64,29 @@ class OpenAICompatibleAdapter:
                 else:
                     with httpx.Client(timeout=self._timeout) as owned_client:
                         resp = owned_client.post(url, json=payload, headers=headers)
+            except httpx.TimeoutException as exc:
+                raise ProviderError(
+                    "Inference provider timed out before responding.",
+                    code="provider_timeout",
+                ) from exc
             except httpx.HTTPError as exc:
                 raise ProviderError(
                     f"Inference provider request failed: {exc.__class__.__name__}.",
+                    code="provider_network_error",
                 ) from exc
+
+            if resp.status_code == 413:
+                raise PayloadTooLargeError(
+                    "Inference request exceeded the provider payload limit (HTTP 413).",
+                    details={"status_code": 413},
+                )
+
+            if resp.status_code in (401, 403):
+                raise ProviderError(
+                    "Inference provider rejected the configured API credentials.",
+                    code="provider_auth_failed",
+                    details={"status_code": resp.status_code},
+                )
 
             if resp.status_code == 429:
                 if attempts >= self._max_retries:
@@ -79,6 +98,13 @@ class OpenAICompatibleAdapter:
                 self._sleep(max(0.0, min(retry_after, 30.0)))
                 attempts += 1
                 continue
+
+            if resp.status_code >= 500:
+                raise ProviderError(
+                    f"Inference provider server error (HTTP {resp.status_code}).",
+                    code="provider_server_error",
+                    details={"status_code": resp.status_code},
+                )
 
             if resp.status_code >= 400:
                 raise ProviderError(

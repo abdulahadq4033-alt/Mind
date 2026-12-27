@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from mind.api.deps import CurrentUser, DbSession, require_owned_workspace
 from mind.api.opensource import IntegrationProposalCreate, IntegrationProposalResponse
+from mind.config import get_settings
+from mind.domain.errors import ProviderError
+from mind.inference.context_budget import ContextManager, ContextSection
+from mind.inference.port import TaskType
+from mind.inference.routing import StaticRouter
 from mind.services.designs import DesignService
 
 router = APIRouter(
@@ -199,6 +205,94 @@ def reject_design_proposal(
         decision="rejected",
     )
     return IntegrationProposalResponse.model_validate(record)
+
+
+class DesignAskRequest(BaseModel):
+    """Natural-language question about an imported DesignSpec or UI/UX flow."""
+
+    design_id: str | None = None
+    question: str = Field(min_length=2, max_length=1000)
+    spec: dict[str, Any] = Field(default_factory=dict)
+    profile: dict[str, Any] | None = None
+
+
+@router.post("/ask")
+def ask_design_assistant(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    payload: DesignAskRequest,
+    request: Request,
+    current_user: CurrentUser,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Answer a DesignSpec / UI/UX question through the shared budgeted inference pipeline."""
+    spec = payload.spec
+    if not spec and payload.design_id:
+        try:
+            did = uuid.UUID(payload.design_id)
+            record = DesignService(session).get_design(
+                workspace_id=workspace_id,
+                project_id=project_id,
+                owner_id=current_user.id,
+                design_id=did,
+            )
+            spec = record.spec_payload
+        except (ValueError, Exception):
+            spec = {}
+
+    router_obj: StaticRouter | None = getattr(request.app.state, "inference_router", None)
+    if router_obj is None:
+        raise ProviderError("No inference router is configured.")
+    selection = router_obj.resolve(TaskType.SYSTEM_ARCHITECTURE)
+
+    settings = get_settings()
+    ctx_mgr = ContextManager(
+        max_input_tokens=settings.inference_max_input_tokens,
+        reserved_output_tokens=settings.inference_reserved_output_tokens,
+        max_payload_bytes=settings.inference_max_payload_bytes,
+    )
+    compact_spec = {
+        "pages": (spec.get("pages") or [])[:15] if isinstance(spec.get("pages"), list) else [],
+        "components": (
+            (spec.get("components") or [])[:25]
+            if isinstance(spec.get("components"), list)
+            else []
+        ),
+        "tokens": (spec.get("tokens") or [])[:30] if isinstance(spec.get("tokens"), list) else [],
+        "interactions": (
+            (spec.get("interactions") or [])[:15]
+            if isinstance(spec.get("interactions"), list)
+            else []
+        ),
+        "breakpoints": spec.get("breakpoints") or [],
+    }
+    sections = [
+        ContextSection(name="design_spec", priority=1, data=compact_spec),
+        ContextSection(name="project_profile", priority=2, data=payload.profile or {}),
+    ]
+    system_prompt = (
+        "You are Mind's Design & UI/UX assistant. Answer ONLY from the provided DesignSpec "
+        "and project profile. Return one JSON object with keys: "
+        "answer (string), kind ('analysis' or 'recommendation'), citations (array of strings)."
+    )
+    completion, _budgeted = ctx_mgr.complete_with_budget(
+        provider=selection.provider,
+        model=selection.model,
+        system_prompt=system_prompt,
+        user_question=payload.question.strip(),
+        sections=sections,
+    )
+    try:
+        parsed = json.loads(completion.content)
+    except json.JSONDecodeError:
+        parsed = {"answer": completion.content.strip(), "kind": "analysis", "citations": []}
+
+    return {
+        "answer": str(parsed.get("answer") or "").strip(),
+        "kind": parsed.get("kind", "analysis"),
+        "citations": parsed.get("citations") if isinstance(parsed.get("citations"), list) else [],
+        "engine": {"mode": "model", "label": "GROQ AI", "model": selection.model},
+    }
 
 
 @router.post("/proposals/{proposal_id}/rollback", response_model=IntegrationProposalResponse)

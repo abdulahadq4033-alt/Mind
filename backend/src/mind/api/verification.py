@@ -25,7 +25,14 @@ from mind.api.schemas import (
     TraceabilityItemResponse,
     TraceabilityResponse,
 )
+from mind.config import get_settings
 from mind.domain.errors import ProviderError, ValidationFailedError
+from mind.inference.context_budget import (
+    ContextManager,
+    ContextSection,
+    compress_history,
+    deduplicate_records,
+)
 from mind.inference.port import TaskType
 from mind.inference.routing import StaticRouter
 from mind.services.actions import ActionService
@@ -304,31 +311,93 @@ def query_project_graph(
             endpoints_raw = plan_obj.get("endpoints")
             endpoints: list[Any] = endpoints_raw if isinstance(endpoints_raw, list) else []
 
-            context_pack: dict[str, Any] = {
-                "project": {
-                    "id": str(project.id),
-                    "name": project.name,
-                    "description": project.description,
-                    "template": project.template_id,
-                    "status": project.status,
-                },
-                "architecture_nodes": combined_nodes[:80],
-                "architecture_edges": combined_edges[:120],
-                "database_tables": [
-                    t.get("name") for t in tables[:30] if isinstance(t, dict) and t.get("name")
-                ],
-                "api_endpoints": [
-                    f"{ep.get('method', 'GET')} {ep.get('path', '')}"
-                    for ep in endpoints[:30]
-                    if isinstance(ep, dict) and ep.get("path")
-                ],
-                "selected_elements": resolved_selections,
-                "pending_proposal": payload.pending_proposal,
-                "conversation_history": payload.history[-6:],
-            }
+            q_low = prompt_text.lower()
+            q_tokens = [t for t in q_low.split() if len(t) >= 3]
+            sel_kinds = {s.get("kind", "") for s in resolved_selections}
+
+            is_db_q = any(
+                k in q_low for k in ("table", "column", "schema", "database", "sql", "index")
+            ) or bool(sel_kinds & {"database_table", "database_column", "table"})
+            is_api_q = any(
+                k in q_low for k in ("api", "endpoint", "route", "auth", "request", "response")
+            ) or bool(sel_kinds & {"api_endpoint", "endpoint", "api"})
+
+            def _score_text(text: str) -> int:
+                low = text.lower()
+                return sum(1 for tok in q_tokens if tok in low)
+
+            ranked_nodes = sorted(
+                deduplicate_records(combined_nodes, ("id",)),
+                key=lambda n: (-_score_text(f"{n.get('name', '')} {n.get('description', '')}"),),
+            )
+            node_limit = 18 if (is_db_q or is_api_q) else 35
+            selected_node_ids_set = {str(s.get("id", "")) for s in resolved_selections}
+            relevant_nodes = ranked_nodes[:node_limit]
+            relevant_node_id_set = {n["id"] for n in relevant_nodes} | selected_node_ids_set
+            relevant_edges = [
+                e
+                for e in deduplicate_records(combined_edges, ("id",))
+                if e["source"] in relevant_node_id_set or e["target"] in relevant_node_id_set
+            ][:45]
+
+            relevant_tables = [
+                {
+                    "id": t.get("id"),
+                    "name": t.get("name"),
+                    "columns": [
+                        {"name": c.get("name"), "type": c.get("type")}
+                        for c in (t.get("columns") or [])[:15]
+                        if isinstance(c, dict)
+                    ],
+                }
+                for t in tables[: (20 if is_db_q else 8)]
+                if isinstance(t, dict) and t.get("name")
+            ]
+            relevant_endpoints = [
+                {
+                    "id": ep.get("id"),
+                    "method": ep.get("method", "GET"),
+                    "path": ep.get("path", ""),
+                    "auth": ep.get("auth", False),
+                }
+                for ep in endpoints[: (20 if is_api_q else 8)]
+                if isinstance(ep, dict) and ep.get("path")
+            ]
+
+            settings = get_settings()
+            ctx_mgr = ContextManager(
+                max_input_tokens=settings.inference_max_input_tokens,
+                reserved_output_tokens=settings.inference_reserved_output_tokens,
+                max_payload_bytes=settings.inference_max_payload_bytes,
+            )
+            sections: list[ContextSection] = [
+                ContextSection(
+                    name="project",
+                    priority=1,
+                    data={
+                        "id": str(project.id),
+                        "name": project.name,
+                        "description": project.description[:400],
+                        "template": project.template_id,
+                        "status": project.status,
+                    },
+                ),
+                ContextSection(name="selected_elements", priority=1, data=resolved_selections),
+                ContextSection(name="pending_proposal", priority=1, data=payload.pending_proposal),
+                ContextSection(name="architecture_nodes", priority=2, data=relevant_nodes),
+                ContextSection(name="architecture_edges", priority=2, data=relevant_edges),
+                ContextSection(name="database_tables", priority=2, data=relevant_tables),
+                ContextSection(name="api_endpoints", priority=2, data=relevant_endpoints),
+                ContextSection(
+                    name="conversation_history",
+                    priority=3,
+                    data=compress_history(payload.history),
+                ),
+            ]
+
             system_prompt = (
                 "You are Mind's selection-aware software architecture assistant. "
-                "Answer ONLY using the provided project context pack and selected_elements. "
+                "Answer ONLY using the provided project context and selected_elements. "
                 "Never invent files, tables, endpoints, or components; distinguish verified "
                 "facts from assumptions. If the user asks to modify, add, connect, or revise "
                 "a selected element (or project), include 'action_proposal' in your JSON using "
@@ -344,14 +413,12 @@ def query_project_graph(
                 "Return one JSON object with exact keys: answer (string), node_ids (array), "
                 "edge_ids (array), action_proposal (object or null)."
             )
-            user_prompt = (
-                f"Project Context:\n{json.dumps(context_pack, ensure_ascii=False)}\n\n"
-                f"User Request: {prompt_text}"
-            )
-            completion = provider.complete(
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
+            completion, _budgeted = ctx_mgr.complete_with_budget(
+                provider=provider,
                 model=model,
+                system_prompt=system_prompt,
+                user_question=prompt_text,
+                sections=sections,
             )
             try:
                 parsed = json.loads(completion.content)
