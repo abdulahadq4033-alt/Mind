@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     local_model_name: str = Field(default="llama3.2")
     inference_timeout_seconds: float = Field(default=30.0)
     inference_max_retries: int = Field(default=2)
+    github_token: str | None = Field(default=None)
     cors_origins: str = Field(default="http://localhost:3000,http://127.0.0.1:3000")
 
     def allowed_project_id_set(self) -> set[str]:

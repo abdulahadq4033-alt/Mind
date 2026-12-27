@@ -1,3 +1,5 @@
+import { apiRequest } from "@/lib/api-client";
+import { resolveWorkspaceId } from "@/lib/project-service";
 import type {
   IntegrationProposal,
   ProjectProfile,
@@ -143,5 +145,58 @@ export const openSourceService = {
       { method: "POST", body: JSON.stringify(input) },
     );
     return data.proposal;
+  },
+
+  async persistImport(
+    userId: string,
+    projectId: string,
+    analysis: RepoAnalysis,
+  ): Promise<{ id: string }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ id: string }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/opensource/imports`,
+      {
+        method: "POST",
+        body: {
+          owner: analysis.repository.owner,
+          repo: analysis.repository.name,
+          commit_sha: analysis.commitSha,
+          license_spdx: analysis.license.spdx,
+          analysis_payload: analysis as unknown as Record<string, unknown>,
+        },
+      },
+    );
+  },
+
+  async persistProposal(
+    userId: string,
+    projectId: string,
+    sourceRef: string,
+    proposal: IntegrationProposal,
+  ): Promise<{ id: string; status: string }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ id: string; status: string }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/opensource/proposals`,
+      {
+        method: "POST",
+        body: {
+          source_ref: sourceRef,
+          proposal_payload: proposal as unknown as Record<string, unknown>,
+        },
+      },
+    );
+  },
+
+  async decideProposal(
+    userId: string,
+    projectId: string,
+    proposalId: string,
+    decision: "approve" | "reject" | "rollback",
+  ): Promise<{ id: string; status: string }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ id: string; status: string }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/opensource/proposals/${proposalId}/${decision}`,
+      { method: "POST" },
+    );
   },
 };

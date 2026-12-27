@@ -1,3 +1,5 @@
+import { apiRequest } from "@/lib/api-client";
+import { resolveWorkspaceId } from "@/lib/project-service";
 import type {
   DesignAskResponse,
   DesignCompatReport,
@@ -121,6 +123,53 @@ export const designService = {
       body: JSON.stringify({ id: record.id, projectId: record.projectId, userId: record.userId, question, profile }),
     });
     return data.result;
+  },
+
+  async persistToBackend(userId: string, projectId: string, record: DesignRecord): Promise<{ id: string }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ id: string }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/designs`,
+      {
+        method: "POST",
+        body: {
+          name: record.name,
+          kind: record.spec.source.kind,
+          spec_payload: record.spec as unknown as Record<string, unknown>,
+        },
+      },
+    );
+  },
+
+  async persistProposal(
+    userId: string,
+    projectId: string,
+    sourceRef: string,
+    proposal: DesignProposal,
+  ): Promise<{ id: string; status: string }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ id: string; status: string }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/designs/proposals`,
+      {
+        method: "POST",
+        body: {
+          source_ref: sourceRef,
+          proposal_payload: proposal as unknown as Record<string, unknown>,
+        },
+      },
+    );
+  },
+
+  async decideProposal(
+    userId: string,
+    projectId: string,
+    proposalId: string,
+    decision: "approve" | "reject" | "rollback",
+  ): Promise<{ id: string; status: string }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ id: string; status: string }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/designs/proposals/${proposalId}/${decision}`,
+      { method: "POST" },
+    );
   },
 };
 
