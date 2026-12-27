@@ -1,11 +1,14 @@
-"""Modular auth provider interface for DemoAuthProvider and future SupabaseAuthProvider."""
+"""Modular auth provider interface for DemoAuthProvider and SupabaseAuthProvider."""
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Protocol
+from datetime import UTC, datetime
+from typing import Any, Protocol
 
+import jwt
+from jwt import PyJWKClient
 from sqlalchemy.orm import Session
 
 from mind.domain.errors import ForbiddenError, ProviderError, UnauthorizedError
@@ -16,6 +19,17 @@ from mind.services.auth import AuthService, hash_password
 DEMO_EMAIL = "demo@mind.local"
 DEMO_PASSWORD = "MindDemo123!"
 DEMO_NAME = "Mind Demo Architect"
+
+_JWKS_CLIENTS: dict[str, PyJWKClient] = {}
+
+
+def _get_jwks_client(supabase_url: str) -> PyJWKClient:
+    jwks_url = f"{supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
+    client = _JWKS_CLIENTS.get(jwks_url)
+    if client is None:
+        client = PyJWKClient(jwks_url, cache_keys=True, lifespan=300)
+        _JWKS_CLIENTS[jwks_url] = client
+    return client
 
 
 @dataclass(frozen=True)
@@ -30,7 +44,7 @@ class AuthResult:
 
 
 class AuthProvider(Protocol):
-    """Interface allowing DemoAuthProvider to be swapped for SupabaseAuthProvider."""
+    """Interface allowing DemoAuthProvider and SupabaseAuthProvider to be swapped cleanly."""
 
     provider_name: str
 
@@ -69,7 +83,6 @@ class DemoAuthProvider:
             )
             self._session.flush()
 
-        # Issue a real server-side session bound to the demo User row.
         raw_token, expires_at = self._auth._issue_session(user.id, remember=remember)
         self._session.commit()
         return AuthResult(
@@ -110,14 +123,161 @@ class DemoAuthProvider:
 
 
 class SupabaseAuthProvider:
-    """Placeholder for future Supabase JWT verification provider."""
+    """Verifies Supabase JWTs (JWKS asymmetric or HS256 secret) and syncs User profiles."""
 
     provider_name = "supabase"
+
+    def __init__(
+        self,
+        session: Session,
+        *,
+        supabase_url: str | None = None,
+        jwt_secret: str | None = None,
+    ) -> None:
+        self._session = session
+        self._supabase_url = supabase_url.strip().rstrip("/") if supabase_url else None
+        self._jwt_secret = jwt_secret.strip() if jwt_secret else None
+        self._repo = AuthRepository(session)
+
+    def verify_access_token(self, token: str) -> User:
+        """Verify a Supabase JWT signature and claims, then resolve/sync the User profile."""
+        if not token:
+            raise UnauthorizedError("Missing bearer token.")
+
+        payload = self._decode_and_verify(token)
+
+        role = str(payload.get("role", ""))
+        if role == "service_role":
+            raise ForbiddenError(
+                "Supabase service_role keys cannot be used as user authentication tokens.",
+                code="forbidden_service_role",
+            )
+
+        sub = payload.get("sub")
+        if not sub:
+            raise UnauthorizedError("JWT missing 'sub' claim.")
+        try:
+            user_id = uuid.UUID(str(sub))
+        except ValueError as exc:
+            raise UnauthorizedError("Invalid user identifier in JWT.") from exc
+
+        email = str(payload.get("email") or "").strip().lower()
+        if not email:
+            raise UnauthorizedError("JWT missing 'email' claim.")
+
+        user_meta = payload.get("user_metadata")
+        meta = user_meta if isinstance(user_meta, dict) else {}
+        display_name = str(
+            meta.get("full_name") or meta.get("name") or email.split("@")[0]
+        ).strip()[:200]
+        avatar_url = meta.get("avatar_url") or meta.get("picture")
+        avatar_str = str(avatar_url) if isinstance(avatar_url, str) and avatar_url else None
+
+        return self._sync_user_profile(
+            user_id=user_id,
+            email=email,
+            name=display_name or "Mind User",
+            avatar_url=avatar_str,
+        )
+
+    def _decode_and_verify(self, token: str) -> dict[str, Any]:
+        try:
+            header = jwt.get_unverified_header(token)
+        except jwt.PyJWTError as exc:
+            raise UnauthorizedError("Malformed JWT header.") from exc
+
+        alg = str(header.get("alg", ""))
+        expected_iss = f"{self._supabase_url}/auth/v1" if self._supabase_url else None
+        decode_kwargs: dict[str, Any] = {
+            "audience": "authenticated",
+            "options": {"require": ["exp", "sub"]},
+        }
+        if expected_iss:
+            decode_kwargs["issuer"] = expected_iss
+
+        try:
+            if alg == "HS256":
+                if not self._jwt_secret:
+                    raise ProviderError(
+                        "SUPABASE_JWT_SECRET is required to verify HS256 Supabase tokens.",
+                        code="provider_unavailable",
+                    )
+                return dict(
+                    jwt.decode(
+                        token,
+                        self._jwt_secret,
+                        algorithms=["HS256"],
+                        **decode_kwargs,
+                    )
+                )
+
+            if alg in {"ES256", "RS256"}:
+                if not self._supabase_url:
+                    raise ProviderError(
+                        "SUPABASE_URL is required to fetch JWKS for asymmetric token verification.",
+                        code="provider_unavailable",
+                    )
+                signing_key = _get_jwks_client(self._supabase_url).get_signing_key_from_jwt(
+                    token
+                )
+                return dict(
+                    jwt.decode(
+                        token,
+                        signing_key.key,
+                        algorithms=[alg],
+                        **decode_kwargs,
+                    )
+                )
+
+            raise UnauthorizedError(f"Unsupported JWT signing algorithm: {alg}")
+        except jwt.ExpiredSignatureError as exc:
+            raise UnauthorizedError("Supabase session expired.") from exc
+        except jwt.PyJWTError as exc:
+            raise UnauthorizedError(f"Invalid Supabase token: {exc}") from exc
+
+    def _sync_user_profile(
+        self,
+        *,
+        user_id: uuid.UUID,
+        email: str,
+        name: str,
+        avatar_url: str | None,
+    ) -> User:
+        """Idempotently create or update the Mind user profile linked to Supabase Auth."""
+        now = datetime.now(UTC)
+        user = self._repo.get_user_by_id(user_id)
+        if user is None:
+            user = self._repo.get_user_by_email(email)
+        if user is None:
+            user = User(
+                id=user_id,
+                email=email,
+                name=name,
+                password_hash="",
+                avatar_url=avatar_url,
+                is_active=True,
+                last_login_at=now,
+            )
+            self._session.add(user)
+            self._session.commit()
+            self._session.refresh(user)
+            return user
+
+        if not user.is_active:
+            raise UnauthorizedError("Account is inactive.")
+
+        user.name = name or user.name
+        if avatar_url:
+            user.avatar_url = avatar_url
+        user.last_login_at = now
+        self._session.commit()
+        self._session.refresh(user)
+        return user
 
     def authenticate_credentials(
         self, *, email: str, password: str, remember: bool = False
     ) -> AuthResult:
         raise ProviderError(
-            "SupabaseAuthProvider is not yet integrated.",
+            "Use Supabase client signInWithPassword or OAuth and send Bearer JWT.",
             code="provider_unavailable",
         )

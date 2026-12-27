@@ -1,5 +1,6 @@
 import { ApiError, apiRequest } from "@/lib/api-client";
 import type { AuthProviderAdapter } from "@/lib/auth-provider";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { User } from "@/lib/types";
 
 export type AuthErrorCode =
@@ -123,13 +124,34 @@ export const DemoAuthProvider: AuthProviderAdapter & {
   },
 
   async signInWithGoogle(): Promise<User> {
-    throw new AuthError(
-      "Google OAuth is not configured on the Mind backend. Use email and password.",
-      "provider_unavailable",
-    );
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      throw new AuthError(
+        "Supabase Auth is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.",
+        "provider_unavailable",
+      );
+    }
+    const redirectTo =
+      typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : undefined;
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        ...(redirectTo ? { redirectTo } : {}),
+        queryParams: { access_type: "offline", prompt: "consent" },
+      },
+    });
+    if (error) {
+      throw new AuthError(error.message, "provider_unavailable");
+    }
+    // Browser redirects to Google OAuth consent screen.
+    return new Promise<User>(() => {});
   },
 
   async signOut(): Promise<void> {
+    const supabase = getSupabaseBrowserClient();
+    if (supabase) {
+      await supabase.auth.signOut().catch(() => null);
+    }
     try {
       await apiRequest<void>("/api/v1/auth/logout", {
         method: "POST",

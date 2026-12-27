@@ -82,6 +82,8 @@ def test_demo_login_rejects_wrong_password(
 
 
 def test_supabase_provider_placeholder_raises_provider_error() -> None:
-    """Future SupabaseAuthProvider adheres to interface and reports unconfigured."""
+    """SupabaseAuthProvider rejects direct password calls in favor of JWT Bearer auth."""
     with pytest.raises(ProviderError):
-        SupabaseAuthProvider().authenticate_credentials(email="a@b.com", password="secret")
+        SupabaseAuthProvider(MagicMock(spec=Session)).authenticate_credentials(
+            email="a@b.com", password="secret"
+        )

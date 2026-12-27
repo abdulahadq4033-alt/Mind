@@ -10,9 +10,11 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session, sessionmaker
 
+from mind.config import get_settings
 from mind.domain.errors import ForbiddenError
 from mind.repositories.models import User, Workspace
 from mind.services.auth import AuthService
+from mind.services.auth_provider import SupabaseAuthProvider
 from mind.services.workspaces import WorkspaceService
 
 SESSION_COOKIE_NAME = "mind_session"
@@ -32,7 +34,17 @@ DbSession = Annotated[Session, Depends(get_db_session)]
 
 
 def get_current_user(request: Request, session: DbSession) -> User:
-    """Authenticate the current user via HttpOnly session cookie and enforce CSRF on mutations."""
+    """Authenticate via Supabase Bearer JWT or HttpOnly session cookie with CSRF."""
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        settings = get_settings()
+        return SupabaseAuthProvider(
+            session,
+            supabase_url=settings.supabase_url,
+            jwt_secret=settings.supabase_jwt_secret,
+        ).verify_access_token(token)
+
     raw_token = request.cookies.get(SESSION_COOKIE_NAME)
     user = AuthService(session).get_user_by_session_token(raw_token)
 

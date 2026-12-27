@@ -138,6 +138,14 @@ export function LoginForm() {
     if (!authLoading && user) router.replace("/app");
   }, [authLoading, user, router]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const oauthError = new URLSearchParams(window.location.search).get("error");
+    if (oauthError) {
+      setBanner({ tone: "error", message: oauthError });
+    }
+  }, []);
+
   const validate = () => {
     const next: { email?: string; password?: string } = {};
     if (!email.trim()) next.email = "Enter your email address.";
@@ -378,6 +386,14 @@ export function RegisterForm() {
   useEffect(() => {
     if (!authLoading && user) router.replace("/app");
   }, [authLoading, user, router]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const oauthError = new URLSearchParams(window.location.search).get("error");
+    if (oauthError) {
+      setBanner({ tone: "error", message: oauthError });
+    }
+  }, []);
 
   const validate = () => {
     const next: typeof errors = {};

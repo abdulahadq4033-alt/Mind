@@ -1,4 +1,5 @@
 import { getFrontendEnv } from "@/lib/env";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -150,6 +151,16 @@ export async function apiRequest<TResponse, TBody = unknown>(
     const csrfToken = getCookieValue("mind_csrf");
     if (csrfToken) {
       headers["X-CSRF-Token"] = csrfToken;
+    }
+  }
+
+  if (!headers["Authorization"] && typeof window !== "undefined") {
+    const supabase = getSupabaseBrowserClient();
+    if (supabase) {
+      const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      if (data.session?.access_token) {
+        headers["Authorization"] = `Bearer ${data.session.access_token}`;
+      }
     }
   }
 

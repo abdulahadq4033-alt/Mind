@@ -52,17 +52,30 @@ Mind/
 
 ## Quickstart (Local Development)
 
-### 1. Start PostgreSQL 17
+### 1. Start Local Supabase (PostgreSQL + Auth)
 
-Copy `.env.example` to `.env` (and `backend/.env` if running from `backend/`), then start PostgreSQL:
+Copy `.env.example` to `.env`, `backend/.env.example` to `backend/.env`, and `frontend/.env.example` to `frontend/.env.local`, then start the local Supabase stack (requires Docker):
 
 ```powershell
-docker compose up -d --wait postgres
+supabase start
+supabase db reset
+supabase gen types typescript --local > frontend/src/lib/database.types.ts
 ```
 
-Runs `postgres:17` on `127.0.0.1:5433` with `mind` and `mind_test` databases.
+Local Supabase services:
+- **PostgreSQL**: `postgresql://postgres:postgres@127.0.0.1:54322/postgres`
+- **API / Auth**: `http://127.0.0.1:54321` (Google OAuth callback: `http://127.0.0.1:54321/auth/v1/callback`)
+- **Studio**: `http://127.0.0.1:54323`
 
-### 2. Install Backend Dependencies & Migrate
+### 2. Google OAuth Setup (Manual Console & Supabase Config)
+
+1. In **Google Cloud Console → APIs & Services → OAuth consent screen**, configure your app and scopes (`openid`, `email`, `profile`).
+2. Create an **OAuth Client ID** (**Web application**):
+   - Authorized JavaScript origins: `http://localhost:3000` (and your production origin when deployed).
+   - Authorized redirect URI: `http://127.0.0.1:54321/auth/v1/callback` for local Supabase (or your hosted Supabase project's callback URL from **Dashboard → Authentication → Providers → Google**).
+3. Add `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` to `.env` (keep secret server-side only) and set `enabled = true` under `[auth.external.google]` in `supabase/config.toml` (or enable in Supabase Dashboard for hosted projects).
+
+### 3. Install Backend Dependencies
 
 ```powershell
 cd backend
