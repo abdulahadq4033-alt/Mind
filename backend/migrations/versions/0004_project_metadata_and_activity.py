@@ -11,8 +11,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0004_project_metadata_and_activity"
-down_revision: str | None = "0003_users_sessions_and_ownership"
+revision: str = "0004_project_meta_activity"
+down_revision: str | None = "0003_users_sessions_owner"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
