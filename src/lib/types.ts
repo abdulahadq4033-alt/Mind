@@ -189,6 +189,8 @@ export type Project = {
   workspaces?: import("@/lib/workspaces").WorkspaceDefinition[];
   planning?: import("@/lib/workspaces").ProjectPlanning;
   openSourceIntegrations?: import("@/lib/opensource/types").OpenSourceIntegration[];
+  designImports?: import("@/lib/design/types").DesignIntegration[];
+  uiFlows?: import("@/lib/design/flows").UiFlowGraph[];
 };
 
 export type TemplateId =

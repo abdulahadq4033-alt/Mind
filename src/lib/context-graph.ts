@@ -69,6 +69,7 @@ export type ContextProvenance =
   | "codebase"
   |   "mcp-agent"
   | "open-source"
+  | "design-import"
   | "template"
   | "planning";
 
@@ -243,6 +244,7 @@ export const PROVENANCE_LABELS: Record<ContextProvenance, string> = {
   codebase: "Codebase discovery",
   "mcp-agent": "MCP-connected coding agent",
   "open-source": "Imported open-source component",
+  "design-import": "Imported design element",
   template: "Project template",
   planning: "Mind planning",
 };
@@ -762,9 +764,13 @@ export function buildProjectContextGraph(
 
   const canvasGraphNodeId = new Map<string, string>();
   const importedByItem = importedNodeIndex(project);
+  const designImportedIds = new Set<string>();
+  for (const entry of project.designImports ?? []) {
+    for (const id of entry.createdNodeIds) designImportedIds.add(id.replace(/^node:/, ""));
+  }
   for (const item of canvasNodes) {
-    /* Imported open-source nodes get their own cluster and provenance below. */
-    if (importedByItem.has(`node:${item.id}`)) continue;
+    /* Imported open-source and design nodes get their own clusters and provenance below. */
+    if (importedByItem.has(`node:${item.id}`) || designImportedIds.has(item.id)) continue;
     const category = CANVAS_NODE_CATEGORY[item.type] ?? "architecture";
     const cluster =
       findCluster(category) ??
@@ -932,6 +938,152 @@ export function buildProjectContextGraph(
           "open-source",
           "discovered",
         );
+      }
+    }
+  }
+
+  /* ---------- Imported designs (Design Importer) ---------- */
+
+  const existingNodesForDesign = nodes.filter(
+    (node) =>
+      node.provenance !== "design-import" &&
+      node.provenance !== "open-source" &&
+      node.type !== "cluster" &&
+      node.type !== "project",
+  );
+  for (const integration of project.designImports ?? []) {
+    const clusterId = `cluster:design:${integration.id}`;
+    const designLabel = integration.designName;
+    let cluster = clusters.find((entry) => entry.id === clusterId);
+    if (!cluster) {
+      cluster = addNode({
+        id: clusterId,
+        name: `Design system · ${designLabel}`,
+        type: "cluster",
+        category: "integrations",
+        description: `Imported design "${designLabel}" from ${integration.source.label} (${integration.source.kind}). Implemented on ${integration.appliedAt.slice(0, 10)} with ${integration.files.length} stored file${integration.files.length === 1 ? "" : "s"}.`,
+        status: "confirmed",
+        parentId: projectNode.id,
+        metadata: {
+          Kind: "Design systems",
+          Design: designLabel,
+          Source: integration.source.label,
+          ...(integration.source.url ? { "Source URL": integration.source.url } : {}),
+          ...(integration.source.owner && integration.source.repo ? { Repository: `${integration.source.owner}/${integration.source.repo}` } : {}),
+          ...(integration.source.commitSha ? { Commit: integration.source.commitSha.slice(0, 12) } : {}),
+          License: integration.license.spdx ?? integration.license.name,
+          Status: "Implemented",
+          "Imported on": integration.appliedAt.slice(0, 10),
+        },
+        source: `Design import: ${integration.source.url ?? integration.source.label}`,
+        provenance: "design-import",
+      });
+      clusters.push(cluster);
+      addEdge(projectNode.id, cluster.id, "contains", `Project context: ${cluster.name}`, "design-import", "confirmed");
+    }
+    /* Design token, route and dependency entities derived from the stored integration. */
+    const tokenNodes: ContextNode[] = [];
+    for (const token of integration.tokenVars.slice(0, 14)) {
+      const slug = slugifyGraph(token.name);
+      const tokenNode = addNode({
+        id: `dsn-token:${integration.id}:${slug}`,
+        name: token.name,
+        type: "custom",
+        category: "integrations",
+        description: `Design token from "${designLabel}": ${token.name} = ${token.value}. Stored in the design token stylesheet. It is applied only within the imported design scope.`,
+        status: "confirmed",
+        parentId: cluster.id,
+        metadata: {
+          Kind: "Design token",
+          Value: shortText(token.value, 60),
+          Design: designLabel,
+          "Imported file": integration.files.find((file) => file.targetPath.endsWith("tokens.css"))?.targetPath ?? "design token stylesheet",
+          Provenance: "Imported design token",
+        },
+        source: `DesignSpec tokens from ${integration.source.label}`,
+        provenance: "design-import",
+      });
+      tokenNodes.push(tokenNode);
+      addEdge(cluster.id, tokenNode.id, "contains", `Design system governs ${token.name}`, "design-import", "confirmed");
+    }
+    for (const pkg of integration.requirements.packages.slice(0, 8)) {
+      const depNode = addNode({
+        id: `dsn-dep:${integration.id}:${slugifyGraph(pkg.name)}`,
+        name: pkg.name,
+        type: "integration",
+        category: "integrations",
+        description: `External package required by imported design "${designLabel}"${pkg.version ? ` (requested version ${pkg.version})` : ""}. Check that the project manifest includes it.`,
+        status: "discovered",
+        parentId: cluster.id,
+        metadata: { Kind: "Dependency", Package: pkg.name, ...(pkg.version ? { Version: pkg.version } : {}), Design: designLabel, Provenance: "Imported design requirement" },
+        source: `DesignSpec requirements from ${integration.source.label}`,
+        provenance: "design-import",
+      });
+      addEdge(cluster.id, depNode.id, "requires", `Imported design requires ${pkg.name}`, "design-import", "confirmed");
+    }
+    const created = new Set(integration.createdNodeIds.map((id) => id.replace(/^node:/, "")));
+    const nodeByCanvas = new Map<string, ContextNode>();
+    for (const item of canvasNodes) {
+      if (!created.has(item.id)) continue;
+      const properties: Record<string, string> = {};
+      for (const property of (item.properties ?? []).slice(0, 10)) {
+        if (property.key && property.value) properties[property.key] = shortText(property.value, 90);
+      }
+      const pageNode = addNode({
+        id: `node:${item.id}`,
+        name: item.name,
+        type: CANVAS_NODE_GRAPH_TYPE[item.type] ?? "custom",
+        category: "integrations",
+        description: shortText(`Design ${/route/i.test(item.properties.map((p) => p.key).join(" ")) && properties.Route ? "page" : "component"} from "${designLabel}" imported from ${integration.source.label}. ${item.description}`, 420),
+        status: "confirmed",
+        parentId: cluster.id,
+        metadata: {
+          Provenance: "Imported design element",
+          Design: designLabel,
+          Source: integration.source.label,
+          ...(integration.source.url ? { "Source URL": integration.source.url } : {}),
+          ...(properties.Route ? { Route: properties.Route } : {}),
+          ...(properties["Source path"] ? { "Original source path": properties["Source path"] } : {}),
+          License: integration.license.spdx ?? integration.license.name,
+          "Integration date": integration.appliedAt.slice(0, 10),
+          Status: "Implemented",
+          ...(integration.adaptations.length ? { Adaptations: shortText(integration.adaptations[0], 110) } : {}),
+        },
+        source: `Design import: ${integration.source.label}`,
+        provenance: "design-import",
+      });
+      nodeByCanvas.set(item.id, pageNode);
+      canvasGraphNodeId.set(item.id, pageNode.id);
+    }
+    for (const node of nodeByCanvas.values()) {
+      addEdge(cluster.id, node.id, "contains", `Imported design element from ${designLabel}`, "design-import", "confirmed");
+      /* Component uses design token when its stored file references the token variable. */
+      const sourcePath = node.metadata["Original source path"];
+      const file = sourcePath ? integration.files.find((entry) => entry.targetPath.endsWith(sourcePath) || entry.sourcePath === sourcePath) : undefined;
+      if (file) {
+        for (const tokenNode of tokenNodes) {
+          if (file.content.includes(tokenNode.name)) {
+            addEdge(node.id, tokenNode.id, "uses", `${node.name} uses design token ${tokenNode.name}`, "design-import", "confirmed");
+          }
+        }
+      }
+    }
+    /* Page contains component relationships from the integration. */
+    for (const edgeId of integration.createdEdgeIds) {
+      const edge = project.edges.find((entry) => entry.id === edgeId);
+      if (!edge) continue;
+      const from = canvasGraphNodeId.get(edge.from);
+      const to = canvasGraphNodeId.get(edge.to);
+      if (!from || !to) continue;
+      addEdge(from, to, "contains", `Imported design structure: ${edge.label ?? "contains"}`, "design-import", "confirmed");
+    }
+    /* Name matches to existing project areas are marked discovered, not confirmed. */
+    for (const node of nodeByCanvas.values()) {
+      const words = node.name.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 4);
+      if (words.length === 0) continue;
+      const match = existingNodesForDesign.find((candidate) => words.some((word) => candidate.name.toLowerCase().includes(word)));
+      if (match) {
+        addEdge(node.id, match.id, "relates-to", "Name match with an existing project component (not confirmed)", "design-import", "discovered");
       }
     }
   }

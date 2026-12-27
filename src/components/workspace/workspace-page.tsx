@@ -58,6 +58,12 @@ import type {
   IntegrationProposal,
   RepoAnalysis,
 } from "@/lib/opensource/types";
+import {
+  applyDesignIntegrationToProject,
+  revertDesignIntegrationFromProject,
+} from "@/lib/design/integrate";
+import type { DesignProposal, DesignRecord } from "@/lib/design/types";
+import type { UiFlowGraph } from "@/lib/design/flows";
 import { DatabaseEditor } from "@/components/workspace/database-editor";
 import {
   DatabaseInspector,
@@ -107,6 +113,21 @@ const ProjectContextGraph = dynamic(
           <span className="mono-label">MAPPING PROJECT CONTEXT</span>
           <span className="pcg-boot-line" aria-hidden="true" />
         </div>
+      </div>
+    ),
+  },
+);
+
+const DesignImporterWorkspace = dynamic(
+  () =>
+    import("@/components/workspace/design-importer").then(
+      (module) => module.DesignImporter,
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="ds-root" data-designs-state="loading">
+        <div className="ds-loading"><span className="spinner" aria-hidden="true" /> Opening Design Importer…</div>
       </div>
     ),
   },
@@ -443,6 +464,80 @@ function Workspace({ projectId }: { projectId: string }) {
       return { ok: true, note: result.note };
     },
     [reportSaveError, syncHistory, userId],
+  );
+
+  // Persist an approved design integration, then update state.
+  const applyDesignIntegration = useCallback(
+    async (proposal: DesignProposal, record: DesignRecord): Promise<{ ok: boolean; note: string }> => {
+      const current = projectRef.current;
+      if (!current || !userId) return { ok: false, note: "The project is not ready. Try again." };
+      const result = applyDesignIntegrationToProject(current, record, proposal);
+      if (!result.project) return { ok: false, note: result.note || "The design integration cannot be applied." };
+      const next: Project = { ...result.project, uiFlows: current.uiFlows };
+      try {
+        await projectService.saveProject(userId, next, { activityKind: "architecture" });
+      } catch (cause) {
+        reportSaveError(cause);
+        return { ok: false, note: cause instanceof Error ? cause.message : "The design integration could not be saved." };
+      }
+      historyRef.current.past.push(current);
+      if (historyRef.current.past.length > 60) historyRef.current.past.shift();
+      historyRef.current.future = [];
+      lastCoalesceRef.current = null;
+      syncHistory();
+      projectRef.current = next;
+      setProject(next);
+      if (saveErrorRef.current) { saveErrorRef.current = false; setSaveError(false); }
+      return { ok: true, note: result.note };
+    },
+    [reportSaveError, syncHistory, userId],
+  );
+
+  const revertDesignIntegration = useCallback(
+    async (integrationId: string): Promise<{ ok: boolean; note: string }> => {
+      const current = projectRef.current;
+      if (!current || !userId) return { ok: false, note: "The project is not ready. Try again." };
+      const result = revertDesignIntegrationFromProject(current, integrationId);
+      if (!result.project) return { ok: false, note: result.note || "The design integration cannot be rolled back." };
+      const next: Project = { ...result.project, uiFlows: current.uiFlows };
+      try {
+        await projectService.saveProject(userId, next, { activityKind: "architecture" });
+      } catch (cause) {
+        reportSaveError(cause);
+        return { ok: false, note: cause instanceof Error ? cause.message : "The rollback could not be saved." };
+      }
+      historyRef.current.past.push(current);
+      if (historyRef.current.past.length > 60) historyRef.current.past.shift();
+      historyRef.current.future = [];
+      lastCoalesceRef.current = null;
+      syncHistory();
+      projectRef.current = next;
+      setProject(next);
+      if (saveErrorRef.current) { saveErrorRef.current = false; setSaveError(false); }
+      return { ok: true, note: result.note };
+    },
+    [reportSaveError, syncHistory, userId],
+  );
+
+  // Persist UI/UX flow graphs in the project record (autosave from the flow editor).
+  const saveUiFlows = useCallback(
+    async (graphs: UiFlowGraph[], note: string): Promise<{ ok: boolean; note: string }> => {
+      const current = projectRef.current;
+      if (!current || !userId) return { ok: false, note: "The project is not ready. Try again." };
+      if (JSON.stringify(current.uiFlows ?? []) === JSON.stringify(graphs)) return { ok: true, note };
+      const next: Project = { ...current, uiFlows: graphs, updatedAt: new Date().toISOString() };
+      try {
+        await projectService.saveProject(userId, next, { activityKind: "architecture" });
+      } catch (cause) {
+        reportSaveError(cause);
+        return { ok: false, note: cause instanceof Error ? cause.message : "The flow graph could not be saved." };
+      }
+      projectRef.current = next;
+      setProject(next);
+      if (saveErrorRef.current) { saveErrorRef.current = false; setSaveError(false); }
+      return { ok: true, note };
+    },
+    [reportSaveError, userId],
   );
 
   // Load the project.
@@ -1008,7 +1103,7 @@ function Workspace({ projectId }: { projectId: string }) {
         return;
       }
       if (mod || event.altKey) return;
-      if (view === "graph" || view === "opensource") return;
+      if (view === "graph" || view === "opensource" || view === "design") return;
 
       const target = event.target as HTMLElement | null;
       const inCanvas =
@@ -1107,8 +1202,9 @@ function Workspace({ projectId }: { projectId: string }) {
   const schemaDriven = workspaces.length > 0;
   const graphActive = view === "graph";
   const explorerActive = view === "opensource";
+  const designActive = view === "design";
   const activeWorkspace = workspaces.find((workspace) => workspace.id === view);
-  const activeType: WorkspaceView = graphActive || explorerActive
+  const activeType: WorkspaceView = graphActive || explorerActive || designActive
     ? "architecture"
     : activeWorkspace
       ? activeWorkspace.type
@@ -1117,6 +1213,7 @@ function Workspace({ projectId }: { projectId: string }) {
   const hasLens =
     !graphActive &&
     !explorerActive &&
+    !designActive &&
     activeType !== "architecture" &&
     activeType !== "database";
   const schemaLensVisible =
@@ -1441,6 +1538,18 @@ function Workspace({ projectId }: { projectId: string }) {
             >
               <Icon name="source" size={17} />
             </button>
+            <button
+              type="button"
+              className={cx("mws-rail-btn", designActive && "is-active")}
+              onClick={() => switchView("design")}
+              aria-label="Design Importer"
+              aria-pressed={designActive}
+              data-mws-view="design"
+              data-tip="Design Importer"
+              data-tip-pos="right"
+            >
+              <Icon name="design" size={17} />
+            </button>
             <span className="mws-rail-rule" aria-hidden="true" />
             {tabItems.map((entry) => (
               <button
@@ -1472,7 +1581,17 @@ function Workspace({ projectId }: { projectId: string }) {
           </nav>
 
           <div className="mws-stage">
-            {explorerActive ? (
+            {designActive ? (
+              <DesignImporterWorkspace
+                key={project.id}
+                project={project}
+                onApplyDesignIntegration={applyDesignIntegration}
+                onRevertDesignIntegration={revertDesignIntegration}
+                onSaveFlows={saveUiFlows}
+                onOpenView={switchView}
+                onToast={setToast}
+              />
+            ) : explorerActive ? (
               <OpenSourceExplorer
                 project={project}
                 onApplyIntegration={applyOpenSourceIntegration}

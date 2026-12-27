@@ -66,7 +66,8 @@ export type IconName =
   | "minimize"
   | "rotate-ccw"
   | "minus"
-  | "source";
+  | "source"
+  | "design";
 
 const dot = (cx: number, cy: number, r = 0.85) => (
   <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} fill="currentColor" stroke="none" />
@@ -344,6 +345,13 @@ const ICONS: Record<IconName, ReactNode> = {
       <circle cx="6" cy="15" r="1.7" />
       <circle cx="14" cy="7.5" r="1.7" />
       <path d="M6 6.7v6.6M14 9.2c0 2.6-2.6 3.4-5.6 3.9" />
+    </>
+  ),
+  design: (
+    <>
+      <path d="M10 3.2c3.4 1.1 5.7 3.8 6.4 7.4-2.3-.7-4.4-.5-6.4.6-2-1.1-4.1-1.3-6.4-.6.7-3.6 3-6.3 6.4-7.4Z" />
+      <circle cx="10" cy="9.6" r="1.5" />
+      <path d="M10 11.2v3.6M8.3 16.8h3.4" />
     </>
   ),
 };

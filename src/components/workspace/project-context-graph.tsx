@@ -2356,6 +2356,13 @@ export function ProjectContextGraph({
             </header>
             <div className="pcg-insp-body">
               <p className="pcg-insp-desc">{selectedNode.description}</p>
+              {selectedNode.provenance === "design-import" && (
+                <p className="pcg-insp-desc">
+                  This entity comes from an approved design import. The Design Importer is the source of the full
+                  DesignSpec, license and adaptation history. Anything not shown here is unknown in the project
+                  record.
+                </p>
+              )}
               {selectedNode.proposedAction && (
                 <div className="pcg-insp-proposed">
                   <Icon name="spark" size={12} />
