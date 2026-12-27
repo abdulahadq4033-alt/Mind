@@ -1,4 +1,4 @@
-import { apiRequest } from "@/lib/api-client";
+import { ApiError, apiRequest } from "@/lib/api-client";
 import { resolveWorkspaceId } from "@/lib/project-service";
 import type {
   IntegrationProposal,
@@ -109,15 +109,70 @@ export const openSourceService = {
     question: string,
     profile: ProjectProfile | null,
     nodeId?: string | null,
+    context?: {
+      userId?: string;
+      projectId?: string;
+      analysis?: RepoAnalysis;
+      history?: Array<{ role: "user" | "assistant"; content: string }>;
+    },
   ): Promise<RepoAnswer> {
-    const data = await requestJson<{ ok: boolean; result: RepoAnswer }>(
-      "/api/opensource/ask",
-      {
+    if (!context?.userId || !context?.projectId || !context?.analysis) {
+      throw new OpenSourceError(
+        "Sign in and analyze a repository inside a project to ask the assistant.",
+        400,
+        "validation",
+      );
+    }
+
+    let retrievedFiles: Array<{ path: string; content: string }> = [];
+    try {
+      const cacheRes = await fetch("/api/opensource/ask", {
         method: "POST",
-        body: JSON.stringify({ id, question, profile, nodeId: nodeId ?? null }),
-      },
-    );
-    return data.result;
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, question, nodeId: nodeId ?? null }),
+        cache: "no-store",
+      });
+      if (cacheRes.ok) {
+        const cacheData = (await cacheRes.json().catch(() => null)) as {
+          retrievedFiles?: Array<{ path: string; content: string }>;
+        } | null;
+        if (Array.isArray(cacheData?.retrievedFiles)) {
+          retrievedFiles = cacheData.retrievedFiles;
+        }
+      }
+    } catch {
+      // Backend will still fetch manifest/source files from GitHub at commit_sha.
+    }
+
+    try {
+      const workspaceId = await resolveWorkspaceId(context.userId);
+      return await apiRequest<RepoAnswer>(
+        `/api/v1/workspaces/${workspaceId}/projects/${context.projectId}/opensource/ask`,
+        {
+          method: "POST",
+          body: {
+            owner: context.analysis.repository.owner,
+            repo: context.analysis.repository.name,
+            commit_sha: context.analysis.commitSha,
+            question,
+            history: context.history ?? [],
+            selected_node_id: nodeId ?? null,
+            analysis: context.analysis,
+            retrieved_files: retrievedFiles,
+            project_profile: profile ?? null,
+          },
+        },
+      );
+    } catch (cause) {
+      if (cause instanceof ApiError) {
+        throw new OpenSourceError(cause.message, cause.status, cause.code);
+      }
+      throw new OpenSourceError(
+        cause instanceof Error ? cause.message : "The repository assistant failed.",
+        500,
+        "error",
+      );
+    }
   },
 
   async scope(input: {

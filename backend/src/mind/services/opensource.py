@@ -2,16 +2,40 @@
 
 from __future__ import annotations
 
+import json
+import re
 import uuid
 from typing import Any
 
 import httpx
 from sqlalchemy.orm import Session
 
-from mind.domain.errors import InvalidStateError, NotFoundError, ProviderError, RateLimitError
+from mind.domain.errors import (
+    InvalidStateError,
+    NotFoundError,
+    ProviderError,
+    RateLimitError,
+    ValidationFailedError,
+)
+from mind.inference.port import TaskType
+from mind.inference.routing import StaticRouter
 from mind.repositories.integrations import IntegrationRepository
 from mind.repositories.models import IntegrationProposalRecord, RepositoryImport
 from mind.repositories.projects import ProjectRepository
+
+_PRIORITY_MANIFEST_NAMES = (
+    "README.md",
+    "README.rst",
+    "README.txt",
+    "README",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "package.json",
+    "requirements.txt",
+    "Dockerfile",
+    "docker-compose.yml",
+)
 
 
 class OpenSourceService:
@@ -202,3 +226,303 @@ class OpenSourceService:
         if self._projects.get_by_id(workspace_id=workspace_id, project_id=project_id) is None:
             raise NotFoundError("Project not found.", details={"project_id": str(project_id)})
         return self._repo.list_integration_proposals(project_id=project_id, kind="opensource")
+
+    def _fetch_github_raw_file(
+        self, *, owner: str, repo: str, commit_sha: str, path: str
+    ) -> str | None:
+        clean_path = path.lstrip("/")
+        if not clean_path or ".." in clean_path.split("/"):
+            return None
+        url = f"https://raw.githubusercontent.com/{owner}/{repo}/{commit_sha}/{clean_path}"
+        headers = {"User-Agent": "Mind-Backend"}
+        if self._github_token:
+            headers["Authorization"] = f"Bearer {self._github_token}"
+        try:
+            with httpx.Client(timeout=8.0, follow_redirects=True) as client:
+                resp = client.get(url, headers=headers)
+            if resp.status_code == 200 and len(resp.content) <= 250_000:
+                return resp.text
+        except httpx.HTTPError:
+            return None
+        return None
+
+    def _select_candidate_paths(
+        self,
+        *,
+        question: str,
+        analysis: dict[str, Any],
+        selected_node_id: str | None,
+    ) -> list[str]:
+        all_paths: list[str] = []
+        seen: set[str] = set()
+
+        def add_path(p: str) -> None:
+            norm = p.strip().lstrip("/")
+            if norm and norm not in seen:
+                seen.add(norm)
+                all_paths.append(norm)
+
+        for name in _PRIORITY_MANIFEST_NAMES:
+            add_path(name)
+
+        raw_nodes = analysis.get("nodes")
+        nodes: list[Any] = raw_nodes if isinstance(raw_nodes, list) else []
+        raw_tree = analysis.get("fileTree")
+        tree: list[Any] = raw_tree if isinstance(raw_tree, list) else []
+
+        def walk_tree(entries: list[Any]) -> None:
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("kind") == "file" and isinstance(item.get("path"), str):
+                    add_path(item["path"])
+                elif isinstance(item.get("children"), list):
+                    walk_tree(item["children"])
+
+        walk_tree(tree)
+        for node in nodes:
+            if isinstance(node, dict):
+                fp = node.get("filePath") or node.get("path")
+                if isinstance(fp, str):
+                    add_path(fp)
+
+        tokens = [t for t in re.findall(r"[a-z0-9_]{3,}", question.lower())]
+        selected_paths: list[str] = []
+        if selected_node_id:
+            for node in nodes:
+                if isinstance(node, dict) and node.get("id") == selected_node_id:
+                    fp = node.get("filePath") or node.get("path")
+                    if isinstance(fp, str):
+                        selected_paths.append(fp)
+
+        scored: list[tuple[int, str]] = []
+        priority_lower = {p.lower() for p in _PRIORITY_MANIFEST_NAMES}
+        for p in all_paths:
+            low = p.lower()
+            score = 0
+            if low in priority_lower or low.startswith("readme"):
+                score += 50
+            if p in selected_paths:
+                score += 40
+            for tok in tokens:
+                if tok in low:
+                    score += 15
+            if any(
+                low.endswith(ext)
+                for ext in (".py", ".ts", ".tsx", ".js", ".toml", ".json", ".cfg", ".rst", ".md")
+            ):
+                score += 5
+            if "test" in low:
+                score -= 2
+            scored.append((score, p))
+
+        scored.sort(key=lambda item: (-item[0], len(item[1])))
+        return [p for _, p in scored[:12]]
+
+    def ask_repository(
+        self,
+        *,
+        workspace_id: uuid.UUID,
+        project_id: uuid.UUID,
+        owner: str,
+        repo: str,
+        commit_sha: str,
+        question: str,
+        history: list[dict[str, str]],
+        selected_node_id: str | None,
+        analysis: dict[str, Any] | None,
+        retrieved_files: list[dict[str, str]],
+        project_profile: dict[str, Any] | None,
+        inference_router: StaticRouter | None,
+    ) -> dict[str, Any]:
+        """Answer a grounded repository question using intelligent retrieval + Groq."""
+        cleaned_question = question.strip()
+        if len(cleaned_question) < 2:
+            raise ValidationFailedError("Ask a question about the repository.")
+
+        project = self._projects.get_by_id(workspace_id=workspace_id, project_id=project_id)
+        if project is None:
+            raise NotFoundError("Project not found.", details={"project_id": str(project_id)})
+
+        resolved_analysis = analysis or {}
+        if not resolved_analysis:
+            imports = self._repo.list_repo_imports(project_id=project_id)
+            match = next(
+                (
+                    imp
+                    for imp in imports
+                    if imp.owner.lower() == owner.lower()
+                    and imp.repo.lower() == repo.lower()
+                    and imp.commit_sha.startswith(commit_sha)
+                ),
+                None,
+            )
+            if match is not None:
+                resolved_analysis = match.analysis_payload
+
+        if inference_router is None:
+            raise ProviderError("No inference router is configured on the backend.")
+        selection = inference_router.resolve(TaskType.SYSTEM_ARCHITECTURE)
+
+        file_map: dict[str, str] = {}
+        for item in retrieved_files:
+            p = str(item.get("path", "")).strip()
+            c = item.get("content")
+            if p and isinstance(c, str) and c:
+                file_map[p] = c
+
+        candidates = self._select_candidate_paths(
+            question=cleaned_question,
+            analysis=resolved_analysis,
+            selected_node_id=selected_node_id,
+        )
+
+        # Fetch missing key manifests/docs/matched files directly from GitHub at pinned commit SHA.
+        for path in candidates:
+            if len(file_map) >= 12:
+                break
+            if path in file_map:
+                continue
+            fetched = self._fetch_github_raw_file(
+                owner=owner, repo=repo, commit_sha=commit_sha, path=path
+            )
+            if fetched is not None:
+                file_map[path] = fetched
+
+        excerpts: list[dict[str, str]] = []
+        for path in candidates:
+            content = file_map.get(path)
+            if content is None:
+                continue
+            lines = content.splitlines()[:110]
+            numbered = "\n".join(f"L{idx + 1}: {line}" for idx, line in enumerate(lines))
+            excerpts.append({"path": path, "excerpt": numbered[:2800]})
+            if len(excerpts) >= 10:
+                break
+
+        # Include any extra retrieved_files not in candidates up to 10 total.
+        if len(excerpts) < 10:
+            used_paths = {e["path"] for e in excerpts}
+            for path, content in file_map.items():
+                if path in used_paths:
+                    continue
+                lines = content.splitlines()[:90]
+                numbered = "\n".join(f"L{idx + 1}: {line}" for idx, line in enumerate(lines))
+                excerpts.append({"path": path, "excerpt": numbered[:2400]})
+                if len(excerpts) >= 10:
+                    break
+
+        raw_repo_meta = resolved_analysis.get("repository")
+        repo_meta: dict[str, Any] = raw_repo_meta if isinstance(raw_repo_meta, dict) else {}
+        raw_stack = resolved_analysis.get("stack")
+        stack_info: dict[str, Any] = raw_stack if isinstance(raw_stack, dict) else {}
+        raw_license = resolved_analysis.get("license")
+        license_info: dict[str, Any] = raw_license if isinstance(raw_license, dict) else {}
+        raw_nodes_list = resolved_analysis.get("nodes")
+        raw_nodes: list[Any] = raw_nodes_list if isinstance(raw_nodes_list, list) else []
+        node_summaries = [
+            {
+                "id": n.get("id"),
+                "name": n.get("name"),
+                "type": n.get("type"),
+                "path": n.get("filePath") or n.get("path"),
+            }
+            for n in raw_nodes[:45]
+            if isinstance(n, dict)
+        ]
+
+        context_pack = {
+            "repository": {
+                "owner": owner,
+                "name": repo,
+                "commit_sha": commit_sha,
+                "description": repo_meta.get("description", ""),
+                "language": repo_meta.get("language", ""),
+                "stack": stack_info,
+                "license": license_info,
+            },
+            "current_mind_project": {
+                "name": project.name,
+                "description": project.description,
+                "template_id": project.template_id,
+                "profile": project_profile or {},
+            },
+            "selected_node_id": selected_node_id,
+            "graph_nodes_sample": node_summaries,
+            "retrieved_file_excerpts": excerpts,
+            "conversation_history": history[-6:],
+        }
+
+        system_prompt = (
+            "You are Mind's Repository Assistant inside the Open Source Explorer. "
+            "Answer the user's question using ONLY the provided repository metadata, "
+            "graph nodes, retrieved file excerpts, and current Mind project profile. "
+            "Distinguish clearly between: (1) Confirmed facts from retrieved files (cite "
+            "file path and line numbers like L1-L20), (2) Reasonable inferences, and "
+            "(3) Missing/unverified details. Never hallucinate dependencies or files. "
+            "Return one JSON object with exact keys: "
+            "answer (string, clear and structured), "
+            "citations (array of {path, lineStart, label, nodeId}), "
+            "followUps (array of 2-3 short follow-up questions)."
+        )
+        user_prompt = (
+            f"Repository Context:\n{json.dumps(context_pack, ensure_ascii=False)}\n\n"
+            f"Question: {cleaned_question}"
+        )
+        completion = selection.provider.complete(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            model=selection.model,
+        )
+        try:
+            parsed = json.loads(completion.content)
+        except json.JSONDecodeError:
+            parsed = {"answer": completion.content.strip(), "citations": [], "followUps": []}
+
+        answer_text = str(parsed.get("answer") or "").strip() or (
+            "No answer returned by the AI model."
+        )
+        valid_paths = set(file_map.keys())
+        node_by_path = {
+            str(n["path"]): str(n["id"])
+            for n in node_summaries
+            if n.get("path") and n.get("id")
+        }
+        raw_cites = parsed.get("citations") if isinstance(parsed.get("citations"), list) else []
+        citations: list[dict[str, Any]] = []
+        for c in raw_cites[:8]:
+            if not isinstance(c, dict):
+                continue
+            c_path = str(c.get("path") or "").strip()
+            if c_path and c_path not in valid_paths:
+                continue
+            c_line = c.get("lineStart") if isinstance(c.get("lineStart"), int) else None
+            c_nid = c.get("nodeId") or node_by_path.get(c_path)
+            c_label = str(c.get("label") or c_path or "Reference")
+            if c_path or c_nid:
+                citations.append(
+                    {
+                        "nodeId": c_nid,
+                        "label": c_label,
+                        "kind": "file",
+                        "path": c_path or None,
+                        "lineStart": c_line,
+                    }
+                )
+
+        raw_followups = (
+            parsed.get("followUps") if isinstance(parsed.get("followUps"), list) else []
+        )
+        follow_ups = [str(f).strip() for f in raw_followups[:3] if str(f).strip()]
+
+        return {
+            "answer": answer_text,
+            "citations": citations,
+            "followUps": follow_ups,
+            "engine": {
+                "mode": "model",
+                "label": f"{selection.target.value.upper()} AI",
+                "model": selection.model,
+                "note": f"Grounded in {len(excerpts)} retrieved files at {commit_sha[:7]}.",
+            },
+        }

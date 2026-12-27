@@ -22,6 +22,7 @@ import {
 } from "@/components/workspace/ose-proposal";
 import { existingIntegrationPaths } from "@/lib/opensource/apply";
 import { projectProfileFromProject } from "@/lib/opensource/compatibility";
+import { useAuth } from "@/lib/auth-context";
 import { openSourceService } from "@/lib/opensource-service";
 import type { SelectionScope } from "@/lib/opensource/integration";
 import type {
@@ -584,6 +585,7 @@ export function OpenSourceExplorer({
   onOpenView,
   onToast,
 }: Props) {
+  const { user } = useAuth();
   const reduce = Boolean(useReducedMotion());
   const profile: ProjectProfile = useMemo(() => projectProfileFromProject(project), [project]);
   const integrations: OpenSourceIntegration[] = project.openSourceIntegrations ?? [];
@@ -635,6 +637,7 @@ export function OpenSourceExplorer({
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState("");
   const [aiResult, setAiResult] = useState<RepoAnswer | null>(null);
+  const [aiHistory, setAiHistory] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
 
   /* ---------- Proposal / apply state ---------- */
   const [proposal, setProposal] = useState<IntegrationProposal | null>(null);
@@ -1648,20 +1651,31 @@ export function OpenSourceExplorer({
       setAiError("");
       setAiResult(null);
       try {
-        const result = await openSourceService.ask(
-          analysis.id,
-          question,
-          profile,
-          selectedNodeIdRef.current,
-        );
-        setAiResult(result);
+      const result = await openSourceService.ask(
+        analysis.id,
+        question,
+        profile,
+        selectedNodeIdRef.current,
+        {
+          userId: user?.id,
+          projectId: project.id,
+          analysis,
+          history: aiHistory,
+        },
+      );
+      setAiHistory((prev) => [
+        ...prev.slice(-8),
+        { role: "user", content: question },
+        { role: "assistant", content: result.answer },
+      ]);
+      setAiResult(result);
       } catch (cause) {
         setAiError(errorMessage(cause, "The repository assistant could not answer."));
       } finally {
         setAiBusy(false);
       }
     },
-    [analysis, aiQuestion, profile],
+    [analysis, aiQuestion, profile, user?.id, project.id, aiHistory],
   );
 
   const submitAi = (event: FormEvent) => {

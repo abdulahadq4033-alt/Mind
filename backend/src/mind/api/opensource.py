@@ -6,11 +6,12 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from mind.api.deps import DbSession, require_owned_workspace
 from mind.config import get_settings
+from mind.inference.routing import StaticRouter
 from mind.services.opensource import OpenSourceService
 
 router = APIRouter(
@@ -186,6 +187,47 @@ def reject_opensource_proposal(
         decision="rejected",
     )
     return IntegrationProposalResponse.model_validate(record)
+
+
+class RepoAskRequest(BaseModel):
+    """Natural-language question against a pinned repository snapshot."""
+
+    owner: str = Field(min_length=1, max_length=120)
+    repo: str = Field(min_length=1, max_length=200)
+    commit_sha: str = Field(min_length=4, max_length=64)
+    question: str = Field(min_length=2, max_length=2000)
+    history: list[dict[str, str]] = Field(default_factory=list, max_length=20)
+    selected_node_id: str | None = Field(default=None, max_length=220)
+    analysis: dict[str, Any] | None = None
+    retrieved_files: list[dict[str, str]] = Field(default_factory=list, max_length=20)
+    project_profile: dict[str, Any] | None = None
+
+
+@router.post("/ask")
+def ask_repository_assistant(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    payload: RepoAskRequest,
+    request: Request,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Answer a repository question using intelligent retrieval + configured Groq provider."""
+    token = get_settings().github_token
+    inference_router: StaticRouter | None = getattr(request.app.state, "inference_router", None)
+    return OpenSourceService(session, github_token=token).ask_repository(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        owner=payload.owner,
+        repo=payload.repo,
+        commit_sha=payload.commit_sha,
+        question=payload.question,
+        history=payload.history,
+        selected_node_id=payload.selected_node_id,
+        analysis=payload.analysis,
+        retrieved_files=payload.retrieved_files,
+        project_profile=payload.project_profile,
+        inference_router=inference_router,
+    )
 
 
 @router.post("/proposals/{proposal_id}/rollback", response_model=IntegrationProposalResponse)
