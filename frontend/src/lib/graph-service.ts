@@ -1,3 +1,5 @@
+import { ApiError, apiRequest } from "@/lib/api-client";
+import { resolveWorkspaceId } from "@/lib/project-service";
 import {
   CATEGORY_META,
   GRAPH_CATEGORIES,
@@ -179,51 +181,92 @@ function readProposal(value: unknown, fallbackEngine: GraphEngineInfo): GraphCha
   };
 }
 
+type BackendGraphQueryResponse = {
+  answer: string;
+  node_ids: string[];
+  edge_ids: string[];
+  proposal: unknown;
+  engine: {
+    mode: string;
+    label: string;
+    note: string;
+    model?: string | null;
+  };
+};
+
+type BackendNode = {
+  id: string;
+  key: string;
+  type: string;
+  title: string;
+  data: Record<string, unknown>;
+  status: string;
+  provenance: string;
+};
+
+type BackendEdge = {
+  id: string;
+  source_id: string;
+  target_id: string;
+  type: string;
+  provenance: string;
+};
+
 export const graphService = {
+  async fetchBackendGraph(
+    userId: string,
+    projectId: string,
+  ): Promise<{ nodes: BackendNode[]; edges: BackendEdge[] }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    const [nodesRes, edgesRes] = await Promise.all([
+      apiRequest<{ items: BackendNode[] }>(
+        `/api/v1/workspaces/${workspaceId}/projects/${projectId}/nodes?limit=100`,
+      ),
+      apiRequest<{ items: BackendEdge[] }>(
+        `/api/v1/workspaces/${workspaceId}/projects/${projectId}/edges?limit=100`,
+      ),
+    ]);
+    return { nodes: nodesRes.items, edges: edgesRes.items };
+  },
+
   async query(
     prompt: string,
     graph: ProjectContextGraph,
+    context?: { userId?: string; projectId?: string },
   ): Promise<GraphQueryResult> {
-    let response: Response;
+    if (!context?.userId || !context?.projectId) {
+      throw new GraphServiceError("Sign in and open a project to query the backend graph.");
+    }
     try {
-      response = await fetch("/api/graph/query", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt,
-          graph: graphSnapshotForQuery(graph),
-        }),
-      });
-    } catch {
+      const workspaceId = await resolveWorkspaceId(context.userId);
+      const snapshot = graphSnapshotForQuery(graph);
+      const result = await apiRequest<BackendGraphQueryResponse>(
+        `/api/v1/workspaces/${workspaceId}/projects/${context.projectId}/analysis/query`,
+        {
+          method: "POST",
+          body: {
+            prompt,
+            nodes: snapshot.nodes,
+            edges: snapshot.edges,
+          },
+        },
+      );
+      const engine = readEngine(result.engine);
+      return {
+        answer: result.answer,
+        nodeIds: stringArray(result.node_ids),
+        edgeIds: stringArray(result.edge_ids),
+        proposal: readProposal(result.proposal, engine),
+        engine,
+      };
+    } catch (cause) {
+      if (cause instanceof ApiError) {
+        throw new GraphServiceError(cause.message);
+      }
       throw new GraphServiceError(
-        "Could not reach the graph service. Check your connection and try again.",
+        cause instanceof Error ? cause.message : "Could not reach the Mind graph service.",
       );
     }
-    let data: unknown = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
-    if (!response.ok) {
-      const message =
-        isRecord(data) && typeof data.message === "string"
-          ? data.message
-          : `The graph service returned HTTP ${response.status}.`;
-      throw new GraphServiceError(message);
-    }
-    const result = isRecord(data) ? data.result : null;
-    if (!isRecord(result) || typeof result.answer !== "string") {
-      throw new GraphServiceError("The graph service returned an invalid response.");
-    }
-    const engine = readEngine(result.engine);
-    return {
-      answer: result.answer,
-      nodeIds: stringArray(result.nodeIds),
-      edgeIds: stringArray(result.edgeIds),
-      proposal: readProposal(result.proposal, engine),
-      engine,
-    };
   },
 };
 

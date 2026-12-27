@@ -370,6 +370,33 @@ class NodeImpactAnalysisResponse(BaseModel):
     shortest_paths: dict[str, list[str]]
 
 
+class GraphQueryRequest(BaseModel):
+    """Grounded natural-language query over the Project Context Graph."""
+
+    prompt: str = Field(min_length=1, max_length=2000)
+    nodes: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+    edges: list[dict[str, Any]] = Field(default_factory=list, max_length=1000)
+
+
+class GraphQueryEngineInfo(BaseModel):
+    """Metadata describing which engine answered a graph query."""
+
+    mode: str
+    label: str
+    note: str
+    model: str | None = None
+
+
+class GraphQueryResponse(BaseModel):
+    """Structured answer referencing matching graph node and edge IDs."""
+
+    answer: str
+    node_ids: list[str] = Field(default_factory=list)
+    edge_ids: list[str] = Field(default_factory=list)
+    proposal: dict[str, Any] | None = None
+    engine: GraphQueryEngineInfo
+
+
 class PlanningSessionCreateRequest(BaseModel):
     """Request to create and execute a Planning Agent session."""
 

@@ -35,6 +35,7 @@ import {
   type GraphNodeType,
   type ProjectContextGraph,
 } from "@/lib/context-graph";
+import { useAuth } from "@/lib/auth-context";
 import { GraphServiceError, graphService, type GraphQueryResult } from "@/lib/graph-service";
 import type { Project } from "@/lib/types";
 
@@ -588,6 +589,7 @@ export function ProjectContextGraph({
   onStartPlanning,
   onToast,
 }: GraphProps) {
+  const { user } = useAuth();
   const reduce = useReducedMotion();
   const reduceRef = useRef(Boolean(reduce));
   reduceRef.current = Boolean(reduce);
@@ -1639,7 +1641,10 @@ export function ProjectContextGraph({
     setAiError("");
     setAiNote("");
     try {
-      const result = await graphService.query(prompt, baseGraph);
+      const result = await graphService.query(prompt, baseGraph, {
+        userId: user?.id,
+        projectId: project.id,
+      });
       setAiResult(result);
       setProposal(result.proposal);
       const nodeIds = new Set(result.nodeIds);

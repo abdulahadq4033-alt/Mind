@@ -15,11 +15,15 @@ from mind.api.schemas import (
     DriftCheckRequest,
     DriftCheckResponse,
     DriftItemResponse,
+    GraphQueryEngineInfo,
+    GraphQueryRequest,
+    GraphQueryResponse,
     GraphSummaryResponse,
     NodeImpactAnalysisResponse,
     TraceabilityItemResponse,
     TraceabilityResponse,
 )
+from mind.services.graph import GraphReadService
 from mind.services.graph_analysis import GraphAnalysisService
 from mind.services.verification import VerificationService
 
@@ -194,4 +198,106 @@ def get_node_impact_analysis(
         upstream_dependencies=res.upstream_dependencies,
         downstream_dependents=res.downstream_dependents,
         shortest_paths=res.shortest_paths,
+    )
+
+
+@analysis_router.post("/query", response_model=GraphQueryResponse)
+def query_project_graph(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    payload: GraphQueryRequest,
+    session: DbSession,
+) -> GraphQueryResponse:
+    """Answer a grounded question over persisted and/or snapshot Project Context Graph data."""
+    graph_svc = GraphReadService(session)
+    db_nodes, _ = graph_svc.list_nodes(workspace_id=workspace_id, project_id=project_id, limit=200)
+    db_edges, _ = graph_svc.list_edges(workspace_id=workspace_id, project_id=project_id, limit=200)
+
+    combined_nodes: list[dict[str, str]] = [
+        {
+            "id": str(n.id),
+            "name": n.title,
+            "type": n.type,
+            "description": str(n.data.get("description", "")) if isinstance(n.data, dict) else "",
+        }
+        for n in db_nodes
+    ]
+    seen_ids = {n["id"] for n in combined_nodes}
+    for raw in payload.nodes:
+        nid = str(raw.get("id", "")).strip()
+        if nid and nid not in seen_ids:
+            seen_ids.add(nid)
+            combined_nodes.append(
+                {
+                    "id": nid,
+                    "name": str(raw.get("name", nid)),
+                    "type": str(raw.get("type", "custom")),
+                    "description": str(raw.get("description", "")),
+                }
+            )
+
+    combined_edges: list[dict[str, str]] = [
+        {
+            "id": str(e.id),
+            "source": str(e.source_id),
+            "target": str(e.target_id),
+            "type": e.type,
+        }
+        for e in db_edges
+    ]
+    seen_edge_ids = {e["id"] for e in combined_edges}
+    for raw_e in payload.edges:
+        eid = str(raw_e.get("id", "")).strip()
+        if eid and eid not in seen_edge_ids:
+            seen_edge_ids.add(eid)
+            combined_edges.append(
+                {
+                    "id": eid,
+                    "source": str(raw_e.get("sourceNodeId", raw_e.get("source", ""))),
+                    "target": str(raw_e.get("targetNodeId", raw_e.get("target", ""))),
+                    "type": str(raw_e.get("relationshipType", raw_e.get("type", "depends-on"))),
+                }
+            )
+
+    tokens = [t.lower() for t in payload.prompt.split() if len(t.strip()) >= 3]
+    matched_nodes = [
+        n
+        for n in combined_nodes
+        if any(
+            tok in n["name"].lower()
+            or tok in n["type"].lower()
+            or tok in n["description"].lower()
+            for tok in tokens
+        )
+    ][:10]
+    matched_ids = {n["id"] for n in matched_nodes}
+    matched_edges = [
+        e["id"]
+        for e in combined_edges
+        if e["source"] in matched_ids or e["target"] in matched_ids
+    ][:20]
+
+    if matched_nodes:
+        names = ", ".join(n["name"] for n in matched_nodes[:5])
+        answer = (
+            f"Found {len(matched_nodes)} matching entities in the Project Context Graph "
+            f"({names}) with {len(matched_edges)} connected relationships "
+            f"out of {len(combined_nodes)} total nodes."
+        )
+    else:
+        answer = (
+            f"The Project Context Graph currently contains {len(combined_nodes)} nodes and "
+            f"{len(combined_edges)} edges. No specific entities matched your query terms."
+        )
+
+    return GraphQueryResponse(
+        answer=answer,
+        node_ids=[n["id"] for n in matched_nodes],
+        edge_ids=matched_edges,
+        proposal=None,
+        engine=GraphQueryEngineInfo(
+            mode="local",
+            label="Backend Graph Analyzer",
+            note="Grounded against PostgreSQL and workspace graph entities.",
+        ),
     )
