@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
+from mind.api.auth import router as auth_router
 from mind.api.errors import register_exception_handlers
 from mind.api.graph import router as graph_router
 from mind.api.planning import router as planning_router
@@ -55,6 +56,7 @@ def create_app(
     )
 
     register_exception_handlers(app)
+    app.include_router(auth_router)
     app.include_router(workspaces_router)
     app.include_router(projects_router)
     app.include_router(graph_router)

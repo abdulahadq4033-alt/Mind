@@ -122,6 +122,19 @@ async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function getCookieValue(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const prefix = `${name}=`;
+  const parts = document.cookie.split(";");
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return null;
+}
+
 export async function apiRequest<TResponse, TBody = unknown>(
   path: string,
   options: ApiRequestOptions<TBody> = {},
@@ -134,6 +147,13 @@ export async function apiRequest<TResponse, TBody = unknown>(
     Accept: "application/json",
     ...(options.headers ?? {}),
   };
+
+  if (method !== "GET" && !headers["X-CSRF-Token"]) {
+    const csrfToken = getCookieValue("mind_csrf");
+    if (csrfToken) {
+      headers["X-CSRF-Token"] = csrfToken;
+    }
+  }
 
   let bodyPayload: BodyInit | undefined;
   if (options.body !== undefined) {

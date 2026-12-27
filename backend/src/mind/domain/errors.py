@@ -60,6 +60,12 @@ class ForbiddenError(MindError):
     code = "forbidden"
 
 
+class UnauthorizedError(MindError):
+    """Authentication is required or credentials/session are invalid."""
+
+    code = "unauthorized"
+
+
 class ProviderError(MindError):
     """External or local inference provider failed or is unconfigured."""
 

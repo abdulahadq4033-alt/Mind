@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Depends, Query, status
 
-from mind.api.deps import DbSession
+from mind.api.deps import DbSession, require_owned_workspace
 from mind.api.schemas import (
     ProjectCreate,
     ProjectListResponse,
@@ -18,6 +18,7 @@ from mind.services.projects import ProjectService
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/projects",
     tags=["projects"],
+    dependencies=[Depends(require_owned_workspace)],
 )
 
 

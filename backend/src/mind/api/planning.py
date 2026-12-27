@@ -6,9 +6,9 @@ import base64
 import binascii
 import uuid
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
-from mind.api.deps import DbSession
+from mind.api.deps import DbSession, require_owned_workspace
 from mind.api.schemas import (
     InferenceMetricsResponse,
     PlanningDraftRequest,
@@ -29,6 +29,7 @@ from mind.services.planning_harness import PlanningHarnessService
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/projects/{project_id}/planning",
     tags=["planning"],
+    dependencies=[Depends(require_owned_workspace)],
 )
 
 

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
-from mind.api.deps import DbSession
+from mind.api.deps import DbSession, require_owned_workspace
 from mind.api.schemas import (
     EdgeListResponse,
     EdgeResponse,
@@ -20,6 +20,7 @@ from mind.services.graph import GraphReadService
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/projects/{project_id}",
     tags=["graph"],
+    dependencies=[Depends(require_owned_workspace)],
 )
 
 

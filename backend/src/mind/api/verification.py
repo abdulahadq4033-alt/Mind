@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
-from mind.api.deps import DbSession
+from mind.api.deps import DbSession, require_owned_workspace
 from mind.api.schemas import (
     CodebaseDriftRequest,
     ContextPackRequest,
@@ -26,11 +26,13 @@ from mind.services.verification import VerificationService
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/projects/{project_id}/verification",
     tags=["verification"],
+    dependencies=[Depends(require_owned_workspace)],
 )
 
 analysis_router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/projects/{project_id}/analysis",
     tags=["analysis"],
+    dependencies=[Depends(require_owned_workspace)],
 )
 
 
