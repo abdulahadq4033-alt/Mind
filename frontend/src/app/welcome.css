@@ -1,0 +1,448 @@
+/* ============================================================
+   MIND — workspace welcome transition and schema lens
+   ============================================================ */
+
+.welcome {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: grid;
+  place-items: center;
+  background: #000;
+  color: #fff;
+  opacity: 1;
+  transition: opacity 0.42s ease;
+}
+
+.welcome.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.welcome-core {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px;
+}
+
+.welcome-orbit {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 230px;
+  height: 230px;
+  margin-bottom: 26px;
+}
+
+.welcome-ring {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.welcome-ring-dash {
+  inset: 30px 2px;
+  border: 1px dashed rgba(255, 255, 255, 0.15);
+  transform: rotate(-24deg);
+}
+
+.welcome-ring-main {
+  inset: 42px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  transform: rotate(-24deg);
+  animation: welcome-spin 18s linear infinite;
+}
+
+.welcome-ring-dot {
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.85);
+}
+
+.welcome-star {
+  position: relative;
+  z-index: 2;
+  width: 58px;
+  height: 58px;
+  fill: #fff;
+  filter:
+    drop-shadow(0 0 10px rgba(255, 255, 255, 0.55))
+    drop-shadow(0 0 26px rgba(255, 255, 255, 0.22));
+  transform-origin: center;
+  animation: welcome-breathe 3.2s ease-in-out infinite;
+}
+
+.welcome-px {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.6);
+  opacity: 0.2;
+  animation: welcome-twinkle 2.8s ease-in-out infinite;
+}
+
+.welcome-text {
+  font-size: clamp(1.15rem, 2.2vw, 1.45rem);
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+  color: #fff;
+  text-align: center;
+}
+
+.welcome-text .is-muted {
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.welcome-indicator {
+  position: relative;
+  width: 176px;
+  height: 1px;
+  margin-top: 24px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.welcome-indicator span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 34%;
+  height: 100%;
+  background: #fff;
+  animation: welcome-indeterminate 1.35s ease-in-out infinite;
+}
+
+@keyframes welcome-spin {
+  from {
+    transform: rotate(-24deg);
+  }
+  to {
+    transform: rotate(336deg);
+  }
+}
+
+@keyframes welcome-breathe {
+  0%,
+  100% {
+    transform: scale(0.93);
+    opacity: 0.86;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+}
+
+@keyframes welcome-twinkle {
+  0%,
+  100% {
+    opacity: 0.14;
+  }
+  50% {
+    opacity: 0.62;
+  }
+}
+
+@keyframes welcome-indeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.welcome.is-error .welcome-star {
+  animation: none;
+  opacity: 0.4;
+  filter: none;
+}
+
+.welcome.is-error .welcome-ring-main {
+  animation: none;
+  opacity: 0.35;
+}
+
+.welcome.is-error .welcome-ring-dash {
+  opacity: 0.4;
+}
+
+.welcome.is-error .welcome-px {
+  animation: none;
+  opacity: 0.18;
+}
+
+.welcome-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  max-width: 440px;
+  text-align: center;
+}
+
+.welcome-error p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.74);
+}
+
+.welcome-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.welcome-btn {
+  min-height: 38px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 2px;
+  background: transparent;
+  font-size: 13px;
+  color: #fff;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.welcome-btn:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.welcome-btn.is-primary {
+  border-color: #fff;
+  background: #fff;
+  color: #000;
+}
+
+.welcome-btn.is-primary:hover {
+  background: #e9e9e9;
+  border-color: #e9e9e9;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-ring-main,
+  .welcome-star,
+  .welcome-px,
+  .welcome-indicator span {
+    animation: none !important;
+  }
+
+  .welcome-indicator span {
+    transform: translateX(97%);
+  }
+
+  .welcome-px {
+    opacity: 0.3;
+  }
+
+  .welcome {
+    transition-duration: 0.08s;
+  }
+}
+
+@media (max-width: 480px) {
+  .welcome-orbit {
+    width: 200px;
+    height: 200px;
+  }
+}
+
+/* ---------- Schema workspace lens ---------- */
+
+.mws-lens-schema {
+  width: 322px;
+}
+
+.mws-lens-desc {
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: #aeada7;
+}
+
+.mws-lens-rel {
+  margin-top: 12px;
+}
+
+.mws-lens-rel .mono-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 8px;
+  color: var(--dim);
+}
+
+.mws-lens-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.mws-lens-chips span {
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.03em;
+  color: #b0afa9;
+}
+
+.mws-schema-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.mws-schema-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.mws-schema-sections > .mws-schema-section:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.mws-schema-section h3 {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--paper);
+}
+
+.mws-schema-section p {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #9c9b95;
+}
+
+.mws-schema-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.mws-schema-list li {
+  position: relative;
+  padding-left: 11px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #aeada7;
+}
+
+.mws-schema-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 3px;
+  height: 3px;
+  background: #6f6e69;
+}
+
+.mws-schema-block {
+  margin-top: 16px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.mws-schema-block > .mono-label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 8px;
+  color: var(--dim);
+}
+
+.mws-schema-services {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.mws-schema-services strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.mws-schema-services p {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #9c9b95;
+}
+
+.mws-schema-services small {
+  display: block;
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+}
+
+.mws-schema-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.mws-schema-tasks li {
+  display: flex;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #aeada7;
+}
+
+.mws-schema-tasks li > span {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border: 1px solid #6f6e69;
+}
+
+.mws-schema-more {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.mws-schema-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.mws-schema-toggle:hover {
+  color: var(--paper);
+}
+
+.mws-schema-more-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}

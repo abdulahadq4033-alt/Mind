@@ -1,0 +1,147 @@
+import type {
+  IntegrationProposal,
+  ProjectProfile,
+  RepoAnalysis,
+  RepoAnswer,
+  RepoFileContent,
+  RepositorySummary,
+} from "@/lib/opensource/types";
+import type { SelectionScope } from "@/lib/opensource/integration";
+
+/* Client-side API contract for the Open Source Explorer. */
+
+export class OpenSourceError extends Error {
+  status: number;
+  kind: string;
+  constructor(message: string, status = 0, kind = "error") {
+    super(message);
+    this.name = "OpenSourceError";
+    this.status = status;
+    this.kind = kind;
+  }
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      headers: {
+        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...(init?.headers ?? {}),
+      },
+      cache: "no-store",
+    });
+  } catch {
+    throw new OpenSourceError(
+      "Could not reach the repository service. Check your connection and try again.",
+      0,
+      "network",
+    );
+  }
+  const data = (await response.json().catch(() => null)) as
+    | (T & { ok?: boolean; message?: string; kind?: string })
+    | null;
+  if (!response.ok || !data || data.ok === false) {
+    throw new OpenSourceError(
+      data?.message ??
+        (response.status === 429
+          ? "GitHub rate limit reached. Try again in a minute."
+          : "The repository request failed. Try again."),
+      response.status,
+      data?.kind ?? "error",
+    );
+  }
+  return data;
+}
+
+export type RepoSearchResponse = {
+  items: RepositorySummary[];
+  total: number;
+  incomplete: boolean;
+  source: string;
+};
+
+export const openSourceService = {
+  async searchRepositories(
+    query: string,
+    options: { language?: string; sort?: "best" | "stars" | "updated"; page?: number } = {},
+  ): Promise<RepoSearchResponse> {
+    const params = new URLSearchParams({ q: query });
+    if (options.language) params.set("language", options.language);
+    const sort = options.sort && options.sort !== "best" ? options.sort : "";
+    if (sort) params.set("sort", sort);
+    if (options.page) params.set("page", String(options.page));
+    const data = await requestJson<
+      RepoSearchResponse & { ok: boolean; items: RepositorySummary[] }
+    >(`/api/opensource/search?${params.toString()}`);
+    return {
+      items: data.items ?? [],
+      total: data.total ?? 0,
+      incomplete: Boolean(data.incomplete),
+      source: data.source ?? "GitHub Search API",
+    };
+  },
+
+  async analyze(url: string, ref?: string): Promise<RepoAnalysis> {
+    const data = await requestJson<{ ok: boolean; analysis: RepoAnalysis }>(
+      "/api/opensource/analyze",
+      {
+        method: "POST",
+        body: JSON.stringify({ url, ...(ref ? { ref } : {}) }),
+      },
+    );
+    return data.analysis;
+  },
+
+  async getFile(id: string, path: string): Promise<RepoFileContent> {
+    const params = new URLSearchParams({ id, path });
+    const data = await requestJson<{ ok: boolean; file: RepoFileContent }>(
+      `/api/opensource/file?${params.toString()}`,
+    );
+    return data.file;
+  },
+
+  async ask(
+    id: string,
+    question: string,
+    profile: ProjectProfile | null,
+    nodeId?: string | null,
+  ): Promise<RepoAnswer> {
+    const data = await requestJson<{ ok: boolean; result: RepoAnswer }>(
+      "/api/opensource/ask",
+      {
+        method: "POST",
+        body: JSON.stringify({ id, question, profile, nodeId: nodeId ?? null }),
+      },
+    );
+    return data.result;
+  },
+
+  async scope(input: {
+    id: string;
+    selectedIds: string[];
+    includeOptional: boolean;
+    profile: ProjectProfile;
+  }): Promise<SelectionScope> {
+    const data = await requestJson<{ ok: boolean; scope: SelectionScope }>(
+      "/api/opensource/scope",
+      { method: "POST", body: JSON.stringify(input) },
+    );
+    return data.scope;
+  },
+
+  async prepareIntegration(input: {
+    id: string;
+    selectedIds: string[];
+    includeOptional: boolean;
+    profile: ProjectProfile;
+    existingPaths: string[];
+  }): Promise<IntegrationProposal> {
+    const data = await requestJson<{ ok: boolean; proposal: IntegrationProposal }>(
+      "/api/opensource/proposal",
+      { method: "POST", body: JSON.stringify(input) },
+    );
+    return data.proposal;
+  },
+};
