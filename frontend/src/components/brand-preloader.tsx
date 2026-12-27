@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const SEEN_KEY = "mind.brand.preloader.v1";
 const MIN_MOTION_MS = 2200;
@@ -42,6 +42,14 @@ export function BrandPreloader() {
   const [phase, setPhase] = useState<"visible" | "leaving" | "gone">("visible");
   const [reduced, setReduced] = useState(false);
   const startedRef = useRef(false);
+
+  // Sync preloader state before first paint after hydration to avoid SSR/DOM mismatches.
+  useLayoutEffect(() => {
+    if (hasSeen()) {
+      document.documentElement.dataset.preloader = "seen";
+      setPhase("gone");
+    }
+  }, []);
 
   useEffect(() => {
     if (startedRef.current) return;

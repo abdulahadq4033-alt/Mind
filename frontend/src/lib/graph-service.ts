@@ -232,7 +232,11 @@ export const graphService = {
   async query(
     prompt: string,
     graph: ProjectContextGraph,
-    context?: { userId?: string; projectId?: string },
+    context?: {
+      userId?: string;
+      projectId?: string;
+      history?: Array<{ role: "user" | "assistant"; content: string }>;
+    },
   ): Promise<GraphQueryResult> {
     if (!context?.userId || !context?.projectId) {
       throw new GraphServiceError("Sign in and open a project to query the backend graph.");
@@ -248,6 +252,7 @@ export const graphService = {
             prompt,
             nodes: snapshot.nodes,
             edges: snapshot.edges,
+            history: context.history ?? [],
           },
         },
       );

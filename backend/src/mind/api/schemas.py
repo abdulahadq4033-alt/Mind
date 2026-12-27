@@ -376,6 +376,7 @@ class GraphQueryRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=2000)
     nodes: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
     edges: list[dict[str, Any]] = Field(default_factory=list, max_length=1000)
+    history: list[dict[str, str]] = Field(default_factory=list, max_length=20)
 
 
 class GraphQueryEngineInfo(BaseModel):

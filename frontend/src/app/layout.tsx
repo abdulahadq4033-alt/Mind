@@ -55,14 +55,6 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${instrument.variable} ${geistMono.variable}`}>
-      <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html:
-              "(function(){try{if(sessionStorage.getItem('mind.brand.preloader.v1')==='1'){document.documentElement.dataset.preloader='seen';}}catch(e){}})();",
-          }}
-        />
-      </head>
       <body>
         <AuthProvider>{children}</AuthProvider>
       </body>

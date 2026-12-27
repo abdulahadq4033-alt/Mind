@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import uuid
+from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from mind.api.deps import DbSession, require_owned_workspace
 from mind.api.schemas import (
@@ -23,8 +25,12 @@ from mind.api.schemas import (
     TraceabilityItemResponse,
     TraceabilityResponse,
 )
+from mind.domain.errors import ProviderError, ValidationFailedError
+from mind.inference.port import TaskType
+from mind.inference.routing import StaticRouter
 from mind.services.graph import GraphReadService
 from mind.services.graph_analysis import GraphAnalysisService
+from mind.services.projects import ProjectService
 from mind.services.verification import VerificationService
 
 router = APIRouter(
@@ -206,12 +212,20 @@ def query_project_graph(
     workspace_id: uuid.UUID,
     project_id: uuid.UUID,
     payload: GraphQueryRequest,
+    request: Request,
     session: DbSession,
 ) -> GraphQueryResponse:
     """Answer a grounded question over persisted and/or snapshot Project Context Graph data."""
+    prompt_text = payload.prompt.strip()
+    if not prompt_text:
+        raise ValidationFailedError("Prompt must not be blank.")
+
+    project = ProjectService(session).get_project(
+        workspace_id=workspace_id, project_id=project_id
+    )
     graph_svc = GraphReadService(session)
-    db_nodes, _ = graph_svc.list_nodes(workspace_id=workspace_id, project_id=project_id, limit=200)
-    db_edges, _ = graph_svc.list_edges(workspace_id=workspace_id, project_id=project_id, limit=200)
+    db_nodes, _ = graph_svc.list_nodes(workspace_id=workspace_id, project_id=project_id, limit=100)
+    db_edges, _ = graph_svc.list_edges(workspace_id=workspace_id, project_id=project_id, limit=100)
 
     combined_nodes: list[dict[str, str]] = [
         {
@@ -259,7 +273,93 @@ def query_project_graph(
                 }
             )
 
-    tokens = [t.lower() for t in payload.prompt.split() if len(t.strip()) >= 3]
+    valid_node_ids = {n["id"] for n in combined_nodes}
+    valid_edge_ids = {e["id"] for e in combined_edges}
+
+    router: StaticRouter | None = getattr(request.app.state, "inference_router", None)
+    if router is not None:
+        try:
+            selection = router.resolve(TaskType.SYSTEM_ARCHITECTURE)
+        except ProviderError:
+            selection = None
+
+        if selection is not None:
+            provider = selection.provider
+            model = selection.model
+            target = selection.target
+            ws_state = project.workspace_state if isinstance(project.workspace_state, dict) else {}
+            plan_raw = ws_state.get("plan")
+            plan_obj: dict[str, Any] = plan_raw if isinstance(plan_raw, dict) else {}
+            schema_raw = ws_state.get("schema")
+            schema_obj: dict[str, Any] = schema_raw if isinstance(schema_raw, dict) else {}
+            tables_raw = schema_obj.get("tables")
+            tables: list[Any] = tables_raw if isinstance(tables_raw, list) else []
+            endpoints_raw = plan_obj.get("endpoints")
+            endpoints: list[Any] = endpoints_raw if isinstance(endpoints_raw, list) else []
+
+            context_pack: dict[str, Any] = {
+                "project": {
+                    "id": str(project.id),
+                    "name": project.name,
+                    "description": project.description,
+                    "template": project.template_id,
+                    "status": project.status,
+                },
+                "architecture_nodes": combined_nodes[:80],
+                "architecture_edges": combined_edges[:120],
+                "database_tables": [
+                    t.get("name") for t in tables[:30] if isinstance(t, dict) and t.get("name")
+                ],
+                "api_endpoints": [
+                    f"{ep.get('method', 'GET')} {ep.get('path', '')}"
+                    for ep in endpoints[:30]
+                    if isinstance(ep, dict) and ep.get("path")
+                ],
+                "conversation_history": payload.history[-6:],
+            }
+            system_prompt = (
+                "You are Mind's project-aware software architecture assistant. "
+                "Answer ONLY using the provided project context pack. Never invent files, "
+                "tables, endpoints, or components; distinguish verified facts from assumptions "
+                "and ask for clarification if information is missing. "
+                "Return one JSON object with exact keys: "
+                "answer (string, concise and helpful), "
+                "node_ids (array of relevant node id strings from architecture_nodes), "
+                "edge_ids (array of relevant edge id strings from architecture_edges)."
+            )
+            user_prompt = (
+                f"Project Context:\n{json.dumps(context_pack, ensure_ascii=False)}\n\n"
+                f"User Question: {prompt_text}"
+            )
+            completion = provider.complete(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model=model,
+            )
+            try:
+                parsed = json.loads(completion.content)
+            except json.JSONDecodeError:
+                parsed = {"answer": completion.content.strip(), "node_ids": [], "edge_ids": []}
+
+            answer_text = str(parsed.get("answer") or "").strip() or (
+                "No answer returned by the AI provider."
+            )
+            raw_nids = parsed.get("node_ids") if isinstance(parsed.get("node_ids"), list) else []
+            raw_eids = parsed.get("edge_ids") if isinstance(parsed.get("edge_ids"), list) else []
+            return GraphQueryResponse(
+                answer=answer_text,
+                node_ids=[str(nid) for nid in raw_nids if str(nid) in valid_node_ids][:20],
+                edge_ids=[str(eid) for eid in raw_eids if str(eid) in valid_edge_ids][:30],
+                proposal=None,
+                engine=GraphQueryEngineInfo(
+                    mode="model",
+                    label=f"{target.value.upper()} AI",
+                    note=f"Grounded response for {project.name}.",
+                    model=model,
+                ),
+            )
+
+    tokens = [t.lower() for t in prompt_text.split() if len(t.strip()) >= 3]
     matched_nodes = [
         n
         for n in combined_nodes
@@ -280,14 +380,14 @@ def query_project_graph(
     if matched_nodes:
         names = ", ".join(n["name"] for n in matched_nodes[:5])
         answer = (
-            f"Found {len(matched_nodes)} matching entities in the Project Context Graph "
+            f"Found {len(matched_nodes)} matching entities in {project.name} "
             f"({names}) with {len(matched_edges)} connected relationships "
             f"out of {len(combined_nodes)} total nodes."
         )
     else:
         answer = (
-            f"The Project Context Graph currently contains {len(combined_nodes)} nodes and "
-            f"{len(combined_edges)} edges. No specific entities matched your query terms."
+            f"Project {project.name} currently contains {len(combined_nodes)} nodes and "
+            f"{len(combined_edges)} edges. No AI provider is configured for answers."
         )
 
     return GraphQueryResponse(
@@ -298,6 +398,6 @@ def query_project_graph(
         engine=GraphQueryEngineInfo(
             mode="local",
             label="Backend Graph Analyzer",
-            note="Grounded against PostgreSQL and workspace graph entities.",
+            note="No AI provider configured; deterministic fallback active.",
         ),
     )

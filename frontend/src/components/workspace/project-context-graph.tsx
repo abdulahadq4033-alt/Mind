@@ -662,6 +662,7 @@ export function ProjectContextGraph({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [aiPrompt, setAiPrompt] = useState("");
+  const [aiHistory, setAiHistory] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const [approveBusy, setApproveBusy] = useState(false);
   const [aiResult, setAiResult] = useState<GraphQueryResult | null>(null);
@@ -1644,7 +1645,13 @@ export function ProjectContextGraph({
       const result = await graphService.query(prompt, baseGraph, {
         userId: user?.id,
         projectId: project.id,
+        history: aiHistory,
       });
+      setAiHistory((prev) => [
+        ...prev.slice(-8),
+        { role: "user", content: prompt },
+        { role: "assistant", content: result.answer },
+      ]);
       setAiResult(result);
       setProposal(result.proposal);
       const nodeIds = new Set(result.nodeIds);
