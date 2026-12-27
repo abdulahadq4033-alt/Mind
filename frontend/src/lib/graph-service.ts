@@ -24,11 +24,30 @@ import {
 /* a sanitized snapshot and validates the response.                    */
 /* ------------------------------------------------------------------ */
 
+export type ActionProposal = {
+  id: string;
+  status: string;
+  operation: string;
+  target_id: string;
+  target_name: string;
+  target_kind: string;
+  summary: string;
+  current_state: Record<string, unknown>;
+  proposed_state: Record<string, unknown>;
+  affected_fields: string[];
+  affected_dependencies: string[];
+  conflicts: string[];
+  reversible: boolean;
+  requires_explicit_approval: boolean;
+  patch: Record<string, unknown>;
+};
+
 export type GraphQueryResult = {
   answer: string;
   nodeIds: string[];
   edgeIds: string[];
   proposal: GraphChangeProposal | null;
+  actionProposal: ActionProposal | null;
   engine: GraphEngineInfo;
 };
 
@@ -186,6 +205,7 @@ type BackendGraphQueryResponse = {
   node_ids: string[];
   edge_ids: string[];
   proposal: unknown;
+  action_proposal?: ActionProposal | null;
   engine: {
     mode: string;
     label: string;
@@ -236,6 +256,15 @@ export const graphService = {
       userId?: string;
       projectId?: string;
       history?: Array<{ role: "user" | "assistant"; content: string }>;
+      selections?: Array<{
+        id: string;
+        kind: string;
+        module: string;
+        name: string;
+        description?: string;
+        metadata?: Record<string, unknown>;
+      }>;
+      pendingProposal?: ActionProposal | null;
     },
   ): Promise<GraphQueryResult> {
     if (!context?.userId || !context?.projectId) {
@@ -253,6 +282,8 @@ export const graphService = {
             nodes: snapshot.nodes,
             edges: snapshot.edges,
             history: context.history ?? [],
+            selections: context.selections ?? [],
+            pending_proposal: context.pendingProposal ?? null,
           },
         },
       );
@@ -262,6 +293,7 @@ export const graphService = {
         nodeIds: stringArray(result.node_ids),
         edgeIds: stringArray(result.edge_ids),
         proposal: readProposal(result.proposal, engine),
+        actionProposal: result.action_proposal ?? null,
         engine,
       };
     } catch (cause) {
@@ -272,6 +304,30 @@ export const graphService = {
         cause instanceof Error ? cause.message : "Could not reach the Mind graph service.",
       );
     }
+  },
+
+  async approveAction(
+    userId: string,
+    projectId: string,
+    proposalId: string,
+  ): Promise<{ result: Record<string, unknown>; project: Record<string, unknown> }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ result: Record<string, unknown>; project: Record<string, unknown> }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/actions/${proposalId}/approve`,
+      { method: "POST" },
+    );
+  },
+
+  async rejectAction(
+    userId: string,
+    projectId: string,
+    proposalId: string,
+  ): Promise<{ proposal_id: string; status: string }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ proposal_id: string; status: string }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/actions/${proposalId}/reject`,
+      { method: "POST" },
+    );
   },
 };
 

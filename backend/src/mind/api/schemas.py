@@ -370,13 +370,26 @@ class NodeImpactAnalysisResponse(BaseModel):
     shortest_paths: dict[str, list[str]]
 
 
+class SelectionItemInput(BaseModel):
+    """Selected workspace element passed by the unified frontend SelectionContext."""
+
+    id: str = Field(min_length=1, max_length=220)
+    kind: str = Field(min_length=1, max_length=64)
+    module: str = Field(default="architecture", max_length=64)
+    name: str = Field(min_length=1, max_length=300)
+    description: str | None = Field(default=None, max_length=2000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class GraphQueryRequest(BaseModel):
-    """Grounded natural-language query over the Project Context Graph."""
+    """Grounded natural-language query or modification request over Project Context Graph."""
 
     prompt: str = Field(min_length=1, max_length=2000)
     nodes: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
     edges: list[dict[str, Any]] = Field(default_factory=list, max_length=1000)
     history: list[dict[str, str]] = Field(default_factory=list, max_length=20)
+    selections: list[SelectionItemInput] = Field(default_factory=list, max_length=20)
+    pending_proposal: dict[str, Any] | None = None
 
 
 class GraphQueryEngineInfo(BaseModel):
@@ -395,6 +408,7 @@ class GraphQueryResponse(BaseModel):
     node_ids: list[str] = Field(default_factory=list)
     edge_ids: list[str] = Field(default_factory=list)
     proposal: dict[str, Any] | None = None
+    action_proposal: dict[str, Any] | None = None
     engine: GraphQueryEngineInfo
 
 

@@ -36,7 +36,13 @@ import {
   type ProjectContextGraph,
 } from "@/lib/context-graph";
 import { useAuth } from "@/lib/auth-context";
-import { GraphServiceError, graphService, type GraphQueryResult } from "@/lib/graph-service";
+import {
+  GraphServiceError,
+  graphService,
+  type ActionProposal,
+  type GraphQueryResult,
+} from "@/lib/graph-service";
+import { useSelection } from "@/lib/selection-context";
 import type { Project } from "@/lib/types";
 
 /* ------------------------------------------------------------------ */
@@ -103,6 +109,7 @@ type GraphProps = {
   ) => Promise<{ ok: boolean; note: string; appliedNodeIds?: string[] }>;
   onStartPlanning: () => void;
   onToast: (message: string) => void;
+  onProjectReload?: () => Promise<void>;
 };
 
 type Subset = { nodes: Set<string>; edges: Set<string>; mode: "selected" | "ai" } | null;
@@ -588,8 +595,10 @@ export function ProjectContextGraph({
   onApplyProposal,
   onStartPlanning,
   onToast,
+  onProjectReload,
 }: GraphProps) {
   const { user } = useAuth();
+  const { selections, selectSingle, removeSelection, clearSelection } = useSelection();
   const reduce = useReducedMotion();
   const reduceRef = useRef(Boolean(reduce));
   reduceRef.current = Boolean(reduce);
@@ -666,6 +675,8 @@ export function ProjectContextGraph({
   const [aiBusy, setAiBusy] = useState(false);
   const [approveBusy, setApproveBusy] = useState(false);
   const [aiResult, setAiResult] = useState<GraphQueryResult | null>(null);
+  const [actionProposal, setActionProposal] = useState<ActionProposal | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const [aiError, setAiError] = useState("");
   const [aiNote, setAiNote] = useState("");
   const lastPromptRef = useRef("");
@@ -756,6 +767,23 @@ export function ProjectContextGraph({
     [allGraphNodes],
   );
   const selectedNode = selectedId ? nodeById.get(selectedId) ?? null : null;
+
+  useEffect(() => {
+    if (!selectedNode) return;
+    selectSingle({
+      id: selectedNode.id,
+      kind: "pcg_node",
+      module: "graph",
+      name: selectedNode.name,
+      description: selectedNode.description,
+      metadata: {
+        type: selectedNode.type,
+        category: selectedNode.category,
+        status: selectedNode.status,
+        provenance: selectedNode.provenance,
+      },
+    });
+  }, [selectedNode, selectSingle]);
 
   const presentCategories = useMemo(() => {
     const counts = new Map<GraphCategory, number>();
@@ -1646,6 +1674,8 @@ export function ProjectContextGraph({
         userId: user?.id,
         projectId: project.id,
         history: aiHistory,
+        selections,
+        pendingProposal: actionProposal,
       });
       setAiHistory((prev) => [
         ...prev.slice(-8),
@@ -1654,6 +1684,7 @@ export function ProjectContextGraph({
       ]);
       setAiResult(result);
       setProposal(result.proposal);
+      setActionProposal(result.actionProposal);
       const nodeIds = new Set(result.nodeIds);
       const edgeIds = new Set(result.edgeIds);
       highlightIdsRef.current = nodeIds;
@@ -2527,7 +2558,57 @@ export function ProjectContextGraph({
       </AnimatePresence>
 
       <div className="pcg-ai">
-        {(aiError || aiResult || aiNote || proposal) && (
+        {selections.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: "6px",
+              padding: "6px 10px",
+              fontSize: "12px",
+              borderBottom: "1px solid rgba(255,255,255,0.08)",
+            }}
+          >
+            <span className="mono-label" style={{ opacity: 0.7 }}>
+              Working with:
+            </span>
+            {selections.map((sel) => (
+              <span
+                key={sel.id}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  padding: "2px 8px",
+                  borderRadius: "999px",
+                  background: "rgba(255,255,255,0.08)",
+                }}
+              >
+                <span>{sel.name}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${sel.name} from context`}
+                  onClick={() => removeSelection(sel.id)}
+                  style={{ background: "none", border: 0, color: "inherit", cursor: "pointer" }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            {selections.length > 1 && (
+              <button
+                type="button"
+                className="text-button"
+                onClick={clearSelection}
+                style={{ fontSize: "11px" }}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        )}
+        {(aiError || aiResult || aiNote || proposal || actionProposal) && (
           <div className="pcg-ai-response" role="status">
             {aiError ? (
               <div className="pcg-ai-error">
@@ -2569,6 +2650,98 @@ export function ProjectContextGraph({
                         <Icon name="close" size={12} />
                       </button>
                     )}
+                  </div>
+                )}
+                {actionProposal && (
+                  <div className="pcg-proposal">
+                    <div className="pcg-proposal-head">
+                      <span className="mono-label">
+                        ACTION PROPOSAL · {actionProposal.operation.toUpperCase()} ·{" "}
+                        {actionProposal.reversible ? "REVERSIBLE" : "DESTRUCTIVE"}
+                      </span>
+                      <strong>{actionProposal.target_name}</strong>
+                      <p>{actionProposal.summary}</p>
+                    </div>
+                    <div className="pcg-proposal-scroll">
+                      <div className="pcg-proposal-block">
+                        <h4>Proposed State Diff</h4>
+                        <pre style={{ fontSize: "11px", whiteSpace: "pre-wrap", margin: 0 }}>
+                          {JSON.stringify(
+                            {
+                              current: actionProposal.current_state,
+                              proposed: actionProposal.proposed_state,
+                              affected_fields: actionProposal.affected_fields,
+                              conflicts: actionProposal.conflicts,
+                            },
+                            null,
+                            2,
+                          )}
+                        </pre>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px", paddingTop: "8px" }}>
+                      <button
+                        type="button"
+                        className="button button-light"
+                        disabled={actionBusy}
+                        onClick={async () => {
+                          if (!user?.id) return;
+                          setActionBusy(true);
+                          setAiError("");
+                          try {
+                            await graphService.approveAction(
+                              user.id,
+                              project.id,
+                              actionProposal.id,
+                            );
+                            setActionProposal(null);
+                            setAiNote(`Applied: ${actionProposal.summary}`);
+                            onToast(`Applied: ${actionProposal.summary}`);
+                            await onProjectReload?.();
+                          } catch (cause) {
+                            setAiError(
+                              cause instanceof Error ? cause.message : "Failed to apply action.",
+                            );
+                          } finally {
+                            setActionBusy(false);
+                          }
+                        }}
+                      >
+                        {actionBusy ? "Applying…" : "Approve"}
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-dark"
+                        disabled={actionBusy}
+                        onClick={async () => {
+                          if (!user?.id) return;
+                          setActionBusy(true);
+                          try {
+                            await graphService.rejectAction(
+                              user.id,
+                              project.id,
+                              actionProposal.id,
+                            );
+                            setActionProposal(null);
+                            setAiNote("Proposal rejected. No changes were made.");
+                          } finally {
+                            setActionBusy(false);
+                          }
+                        }}
+                      >
+                        Reject
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={actionBusy}
+                        onClick={() => {
+                          setAiPrompt("Revise this proposal: ");
+                        }}
+                      >
+                        Revise
+                      </button>
+                    </div>
                   </div>
                 )}
                 {proposal && (

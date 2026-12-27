@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
+from mind.api.actions import router as actions_router
 from mind.api.auth import router as auth_router
 from mind.api.designs import router as designs_router
 from mind.api.errors import register_exception_handlers
@@ -80,6 +81,7 @@ def create_app(
     app.include_router(opensource_router)
     app.include_router(designs_router)
     app.include_router(flows_router)
+    app.include_router(actions_router)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:

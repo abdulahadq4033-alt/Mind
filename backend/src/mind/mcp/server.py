@@ -36,6 +36,7 @@ from mind.domain.proposals import (
 from mind.repositories.db import create_db_engine, create_session_factory
 from mind.repositories.nodes import NodeRepository
 from mind.repositories.projects import ProjectRepository
+from mind.services.actions import ActionService
 from mind.services.graph import GraphReadService
 from mind.services.proposals import ProposalService
 from mind.services.reports import ReportService
@@ -518,6 +519,44 @@ def create_mcp_server(
                 )
         except ValidationError as exc:
             return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def propose_workspace_action(
+        project_id: str,
+        operation: str,
+        target_id: str,
+        target_name: str,
+        target_kind: str,
+        summary: str,
+        patch: dict[str, Any],
+    ) -> CallToolResult:
+        """Propose a validated workspace modification (never self-approved)."""
+        try:
+            pid = uuid.UUID(project_id)
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=pid, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(pid)
+                assert project is not None
+                created = ActionService(session).create_action_proposal(
+                    workspace_id=ws_id,
+                    project_id=project.id,
+                    actor_id=None,
+                    proposal_data={
+                        "operation": operation,
+                        "target_id": target_id,
+                        "target_name": target_name,
+                        "target_kind": target_kind,
+                        "summary": summary,
+                        "patch": patch,
+                    },
+                )
+                return _ok(created, project.current_revision)
+        except ValueError:
+            return _err("VALIDATION_ERROR", "Invalid project_id UUID.")
         except MindError as exc:
             return _map_mind_error(exc)
 

@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from mind.api.deps import DbSession, require_owned_workspace
+from mind.api.deps import CurrentUser, DbSession, require_owned_workspace
 from mind.api.schemas import (
     CodebaseDriftRequest,
     ContextPackRequest,
@@ -28,6 +28,7 @@ from mind.api.schemas import (
 from mind.domain.errors import ProviderError, ValidationFailedError
 from mind.inference.port import TaskType
 from mind.inference.routing import StaticRouter
+from mind.services.actions import ActionService
 from mind.services.graph import GraphReadService
 from mind.services.graph_analysis import GraphAnalysisService
 from mind.services.projects import ProjectService
@@ -213,15 +214,21 @@ def query_project_graph(
     project_id: uuid.UUID,
     payload: GraphQueryRequest,
     request: Request,
+    current_user: CurrentUser,
     session: DbSession,
 ) -> GraphQueryResponse:
-    """Answer a grounded question over persisted and/or snapshot Project Context Graph data."""
+    """Answer a grounded question or propose a selection-aware modification."""
     prompt_text = payload.prompt.strip()
     if not prompt_text:
         raise ValidationFailedError("Prompt must not be blank.")
 
     project = ProjectService(session).get_project(
         workspace_id=workspace_id, project_id=project_id
+    )
+    action_svc = ActionService(session)
+    resolved_selections = action_svc.resolve_selections(
+        project=project,
+        selections=[s.model_dump() for s in payload.selections],
     )
     graph_svc = GraphReadService(session)
     db_nodes, _ = graph_svc.list_nodes(workspace_id=workspace_id, project_id=project_id, limit=100)
@@ -315,21 +322,31 @@ def query_project_graph(
                     for ep in endpoints[:30]
                     if isinstance(ep, dict) and ep.get("path")
                 ],
+                "selected_elements": resolved_selections,
+                "pending_proposal": payload.pending_proposal,
                 "conversation_history": payload.history[-6:],
             }
             system_prompt = (
-                "You are Mind's project-aware software architecture assistant. "
-                "Answer ONLY using the provided project context pack. Never invent files, "
-                "tables, endpoints, or components; distinguish verified facts from assumptions "
-                "and ask for clarification if information is missing. "
-                "Return one JSON object with exact keys: "
-                "answer (string, concise and helpful), "
-                "node_ids (array of relevant node id strings from architecture_nodes), "
-                "edge_ids (array of relevant edge id strings from architecture_edges)."
+                "You are Mind's selection-aware software architecture assistant. "
+                "Answer ONLY using the provided project context pack and selected_elements. "
+                "Never invent files, tables, endpoints, or components; distinguish verified "
+                "facts from assumptions. If the user asks to modify, add, connect, or revise "
+                "a selected element (or project), include 'action_proposal' in your JSON using "
+                "one of: add_column, modify_column, add_index, update_table, add_endpoint, "
+                "update_endpoint, add_component, update_component, add_dependency, "
+                "remove_dependency, coordinated_update. "
+                "For action_proposal include keys: operation, target_id, target_name, "
+                "target_kind, summary, current_state, proposed_state, affected_fields, "
+                "affected_dependencies, conflicts, reversible, requires_explicit_approval, "
+                "patch (for add_column use {name, type, nullable, unique}; for update_endpoint "
+                "use {auth, method, path, summary}; for add_dependency use {source_id, "
+                "target_id, label}). If it is only a question, set action_proposal to null. "
+                "Return one JSON object with exact keys: answer (string), node_ids (array), "
+                "edge_ids (array), action_proposal (object or null)."
             )
             user_prompt = (
                 f"Project Context:\n{json.dumps(context_pack, ensure_ascii=False)}\n\n"
-                f"User Question: {prompt_text}"
+                f"User Request: {prompt_text}"
             )
             completion = provider.complete(
                 system_prompt=system_prompt,
@@ -339,18 +356,38 @@ def query_project_graph(
             try:
                 parsed = json.loads(completion.content)
             except json.JSONDecodeError:
-                parsed = {"answer": completion.content.strip(), "node_ids": [], "edge_ids": []}
+                parsed = {
+                    "answer": completion.content.strip(),
+                    "node_ids": [],
+                    "edge_ids": [],
+                    "action_proposal": None,
+                }
 
             answer_text = str(parsed.get("answer") or "").strip() or (
                 "No answer returned by the AI provider."
             )
             raw_nids = parsed.get("node_ids") if isinstance(parsed.get("node_ids"), list) else []
             raw_eids = parsed.get("edge_ids") if isinstance(parsed.get("edge_ids"), list) else []
+
+            persisted_action: dict[str, Any] | None = None
+            raw_action = parsed.get("action_proposal")
+            if isinstance(raw_action, dict) and raw_action.get("operation"):
+                try:
+                    persisted_action = action_svc.create_action_proposal(
+                        workspace_id=workspace_id,
+                        project_id=project_id,
+                        actor_id=current_user.id,
+                        proposal_data=raw_action,
+                    )
+                except ValidationFailedError as exc:
+                    answer_text = f"{answer_text} (Proposal validation note: {exc.message})"
+
             return GraphQueryResponse(
                 answer=answer_text,
                 node_ids=[str(nid) for nid in raw_nids if str(nid) in valid_node_ids][:20],
                 edge_ids=[str(eid) for eid in raw_eids if str(eid) in valid_edge_ids][:30],
                 proposal=None,
+                action_proposal=persisted_action,
                 engine=GraphQueryEngineInfo(
                     mode="model",
                     label=f"{target.value.upper()} AI",

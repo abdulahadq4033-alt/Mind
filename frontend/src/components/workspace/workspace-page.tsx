@@ -25,6 +25,7 @@ import { PixelMark, cx, EASE_OUT } from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
 import { PlanningServiceError, planningService } from "@/lib/planning-service";
 import { projectService } from "@/lib/project-service";
+import { SelectionProvider } from "@/lib/selection-context";
 import { deriveSchema } from "@/lib/schema";
 import { makeId } from "@/lib/seed";
 import type {
@@ -1604,13 +1605,20 @@ function Workspace({ projectId }: { projectId: string }) {
                 key={graphKey}
                 onRetry={() => setGraphKey((value) => value + 1)}
               >
-                <ProjectContextGraph
-                  project={project}
-                  onOpenView={switchView}
-                  onApplyProposal={applyGraphProposal}
-                  onStartPlanning={startPlanningFromGraph}
-                  onToast={setToast}
-                />
+                <SelectionProvider projectId={project.id}>
+                  <ProjectContextGraph
+                    project={project}
+                    onOpenView={switchView}
+                    onApplyProposal={applyGraphProposal}
+                    onStartPlanning={startPlanningFromGraph}
+                    onToast={setToast}
+                    onProjectReload={async () => {
+                      if (!user) return;
+                      const fresh = await projectService.getProject(user.id, project.id);
+                      if (fresh) setProject(fresh);
+                    }}
+                  />
+                </SelectionProvider>
               </GraphErrorBoundary>
             ) : (
         <div
