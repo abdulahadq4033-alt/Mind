@@ -1,21 +1,24 @@
 # Handoff
 
-Last updated: 2026-12-24, by live Groq evaluation
+Last updated: 2026-12-28, after frontend-backend integration (Phases 0–8)
 
 | Field | Value |
 |---|---|
-| Active phase | Open-source ecosystem Priorities 1, 2, 4, 5 complete; live Groq eval executed |
-| Active task | none |
-| Last completed task | Live Phase 4 Groq Evaluation (`evals.runner` with `GROQ_MODEL=openai/gpt-oss-120b`, 8/9 passed) |
-| Current branch | `task/T4-005-ingestion-and-deepeval` |
-| Latest commit | `9bef1c4` (`task/T4-005-ingestion-and-deepeval`, pushed to `origin`) |
+| Active phase | Frontend-Backend Integration (Phases 0–8) |
+| Active task | Integrated `mind-application` (`62361f1`) into `frontend/` and connected to FastAPI |
+| Last completed task | Full-stack auth, project persistence, PCG query, OSE, Design Importer, Flow Graph, and AI planning integration |
+| Current branch | `feat/frontend-backend-integration` |
+| Latest commit | See `git log -1` on `feat/frontend-backend-integration` |
 
-**Tests passed:** `pytest -v` (60 passed), `tach check` (`All modules validated!`), `ruff check` (0 errors), `ruff format --check` (100 files formatted), `mypy src` (61 source files, 0 issues); live Groq eval (`openai/gpt-oss-120b`): 8/9 passed (`eval-val-01` passed on isolated run, intermittent in batch). **Tests failed:** `eval-val-01` (intermittent `DecisionData` field omission).
+**Summary of changes:**
+- Imported `https://github.com/abdulahadq4033-alt/mind-application.git` (`62361f1`) into `frontend/` via `git subtree add`.
+- Added CORS (`CORS_ORIGINS`), `NEXT_PUBLIC_API_BASE_URL`, and `frontend/src/lib/api-client.ts`.
+- Added `User` and `UserSession` models (`0003_users_sessions_and_ownership.py`), `scrypt` password hashing, HttpOnly cookie + CSRF auth (`/api/v1/auth/*`), and workspace ownership enforcement (`require_owned_workspace`) across all project-scoped routers.
+- Extended `Project` metadata & `ActivityEvent` (`0004_project_metadata_and_activity.py`), added `PATCH`/`DELETE` project endpoints, and replaced `localStorage` project persistence in `frontend/src/lib/project-service.ts`.
+- Added `/api/v1/.../analysis/query` and connected `frontend/src/lib/graph-service.ts` + `project-context-graph.tsx`.
+- Added `RepositoryImport`, `IntegrationProposalRecord`, `DesignRecordModel`, `UiFlowGraphModel` (`0005_opensource_designs_and_flows.py`), FastAPI routers (`opensource.py`, `designs.py`, `flows.py`), and frontend service connectors (`flow-service.ts`, `opensource-service.ts`, `design-service.ts`).
+- Added `/api/v1/inference/status` and connected `frontend/src/lib/planning-service.ts` to FastAPI planning sessions.
 
-**Files changed:** `backend/src/mind/inference/prompts.py`, `backend/evals/RESULTS.md`, `tasks/HANDOFF.md` (`backend/.env` updated locally, gitignored).
+**Known issues:** PostgreSQL (`127.0.0.1:5433`) was not running during this session, so Alembic migrations and PostgreSQL integration tests require starting Docker Postgres (`docker compose up -d --wait postgres`).
 
-**Known issues:** `llama-3.3-70b-versatile` is not available on the configured Groq account (use `GROQ_MODEL=openai/gpt-oss-120b` in `backend/.env`); `python.exe` on PATH is inaccessible (use `uv`-managed `cpython-3.12.13`).
-
-**Pending decisions:** P-003 to P-005, U-01 to U-05 in [the register](../docs/adr/README.md).
-
-**Exact next step:** merge `task/T4-005-ingestion-and-deepeval` into `main`, and optionally move `validate_node_data` into `CreateNodeOp` so `decision` ADR validation triggers `InferencePipeline`'s repair retry.
+**Exact next step:** Start PostgreSQL, run `alembic upgrade head`, run `pytest -v`, and merge `feat/frontend-backend-integration` into `main` after review.

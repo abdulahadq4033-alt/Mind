@@ -39,10 +39,11 @@ Mind/
 │   ├── pyproject.toml         # Pinned Python 3.12+ dependencies (uv)
 │   ├── tach.toml              # Modular-monolith boundary rules
 │   ├── alembic.ini            # Alembic configuration
-│   ├── migrations/            # Schema migrations (0001, 0002)
+│   ├── migrations/            # Schema migrations (0001..0005)
 │   ├── src/mind/              # api, cli, codebase, domain, inference, ingestion, mcp, planning, repositories, services
 │   ├── evals/                 # Phase 4 prompts, rubric, fixed eval cases, DeepEval scorer
 │   └── tests/                 # unit, integration (PostgreSQL), and contract tests
+├── frontend/                  # Next.js 16 (App Router) + React 19 + TypeScript UI
 ├── docs/                      # Architecture, ADRs, engineering standards, open-source ecosystem
 └── tasks/                     # Task specs (T1..T5) and HANDOFF.md
 ```
@@ -76,6 +77,13 @@ uv run --offline --no-sync alembic upgrade head
   cd backend
   uv run --offline --no-sync uvicorn mind.api.app:app --reload --host 127.0.0.1 --port 8000
   ```
+- **Next.js Frontend (`http://127.0.0.1:3000`)**:
+  ```powershell
+  cd frontend
+  npm ci
+  npm run dev
+  ```
+  Configure `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000` in `frontend/.env.local` (see `frontend/.env.example`).
 - **Stdio MCP Server**:
   ```powershell
   cd backend
