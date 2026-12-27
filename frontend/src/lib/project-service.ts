@@ -1,149 +1,192 @@
-import {
-  ACTIVITY_MESSAGES,
-  buildSeedActivity,
-  buildSeedProjects,
-  buildTemplate,
-  getTemplate,
-  makeId,
-} from "@/lib/seed";
+import { ApiError, apiRequest } from "@/lib/api-client";
+import { ACTIVITY_MESSAGES, buildTemplate, getTemplate } from "@/lib/seed";
 import { deriveSchema, normalizeSchema } from "@/lib/schema";
 import type {
   Activity,
   ActivityKind,
   CanvasViewport,
   Project,
+  ProjectPlan,
+  ProjectStatus,
   TemplateId,
 } from "@/lib/types";
-import type {
-  ProjectPlanning,
-  WorkspaceDefinition,
-} from "@/lib/workspaces";
+import type { ProjectPlanning, WorkspaceDefinition } from "@/lib/workspaces";
 
-type UserWorkspace = {
-  projects: Project[];
-  activity: Activity[];
+type BackendWorkspace = {
+  id: string;
+  name: string;
 };
 
-type WorkspaceStore = Record<string, UserWorkspace>;
+type BackendWorkspaceList = {
+  items: BackendWorkspace[];
+  next_cursor: string | null;
+};
 
-const STORE_KEY = "mind.preview.workspace.v1";
+type BackendProject = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  template_id: string;
+  status: string;
+  category: string | null;
+  workspace_state: Record<string, unknown>;
+  current_revision: number;
+  created_at: string | null;
+  updated_at: string | null;
+  last_accessed_at: string | null;
+};
 
-function clone<T>(value: T): T {
-  return structuredClone(value);
+type BackendProjectList = {
+  items: BackendProject[];
+  next_cursor: string | null;
+};
+
+type BackendActivity = {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  project_name: string;
+  kind: string;
+  message: string;
+  created_at: string;
+};
+
+type BackendActivityList = {
+  items: BackendActivity[];
+};
+
+const EMPTY_PLAN: ProjectPlan = {
+  endpoints: [],
+  tables: [],
+  security: [],
+  infrastructure: [],
+  docs: [],
+};
+
+const workspaceCache = new Map<string, string>();
+
+export function clearWorkspaceCache(): void {
+  workspaceCache.clear();
 }
 
-function hasStorage(): boolean {
-  return typeof window !== "undefined";
-}
+export async function resolveWorkspaceId(userId: string): Promise<string> {
+  const cached = workspaceCache.get(userId);
+  if (cached) return cached;
 
-function readStore(): WorkspaceStore {
-  if (!hasStorage()) return {};
-  try {
-    const raw = window.localStorage.getItem(STORE_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === "object" ? (parsed as WorkspaceStore) : {};
-  } catch {
-    return {};
+  const list = await apiRequest<BackendWorkspaceList>("/api/v1/workspaces?limit=50");
+  if (list.items.length > 0) {
+    workspaceCache.set(userId, list.items[0].id);
+    return list.items[0].id;
   }
-}
 
-function writeStore(store: WorkspaceStore) {
-  if (!hasStorage()) return;
-  try {
-    window.localStorage.setItem(STORE_KEY, JSON.stringify(store));
-  } catch {
-    throw new Error("This browser blocked local storage. Changes were not saved.");
-  }
-}
-
-function ensureWorkspace(store: WorkspaceStore, userId: string): UserWorkspace {
-  const existing = store[userId];
-  if (
-    existing &&
-    Array.isArray(existing.projects) &&
-    Array.isArray(existing.activity)
-  ) {
-    return existing;
-  }
-  const seeded: UserWorkspace = {
-    projects: buildSeedProjects(),
-    activity: buildSeedActivity(),
-  };
-  store[userId] = seeded;
-  writeStore(store);
-  return seeded;
-}
-
-function pushActivity(
-  workspace: UserWorkspace,
-  projectId: string,
-  projectName: string,
-  kind: ActivityKind,
-  coalesce: boolean,
-) {
-  const now = Date.now();
-  const latest = workspace.activity[0];
-  if (
-    coalesce &&
-    latest &&
-    latest.projectId === projectId &&
-    latest.kind === kind &&
-    now - new Date(latest.at).getTime() < 90_000
-  ) {
-    workspace.activity[0] = {
-      ...latest,
-      projectName,
-      at: new Date(now).toISOString(),
-    };
-    return;
-  }
-  workspace.activity.unshift({
-    id: makeId("activity"),
-    projectId,
-    projectName,
-    kind,
-    message: ACTIVITY_MESSAGES[kind],
-    at: new Date(now).toISOString(),
+  const created = await apiRequest<BackendWorkspace>("/api/v1/workspaces", {
+    method: "POST",
+    body: { name: "Default Workspace" },
   });
-  workspace.activity = workspace.activity.slice(0, 48);
+  workspaceCache.set(userId, created.id);
+  return created.id;
 }
 
-function slugify(value: string): string {
-  const slug = value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 24);
-  return slug || "project";
+function toFrontendProject(raw: BackendProject): Project {
+  const state = (raw.workspace_state ?? {}) as Partial<Project>;
+  const plan = (state.plan ?? EMPTY_PLAN) as ProjectPlan;
+  const schema = state.schema ? normalizeSchema(state.schema) : deriveSchema(plan);
+  const now = new Date().toISOString();
+
+  return {
+    id: raw.id,
+    name: raw.name,
+    description: raw.description ?? "",
+    templateId: (raw.template_id as TemplateId) || "blank",
+    status: (raw.status as ProjectStatus) || "Active",
+    createdAt: raw.created_at ?? now,
+    updatedAt: raw.updated_at ?? now,
+    lastAccessedAt: raw.last_accessed_at ?? undefined,
+    items: Array.isArray(state.items) ? state.items : [],
+    edges: Array.isArray(state.edges) ? state.edges : [],
+    plan,
+    viewport: state.viewport,
+    schema,
+    schemaViewport: state.schemaViewport,
+    category: raw.category ?? undefined,
+    workspaces: Array.isArray(state.workspaces) ? state.workspaces : undefined,
+    planning: state.planning,
+    openSourceIntegrations: Array.isArray(state.openSourceIntegrations)
+      ? state.openSourceIntegrations
+      : undefined,
+    designImports: Array.isArray(state.designImports) ? state.designImports : undefined,
+    uiFlows: Array.isArray(state.uiFlows) ? state.uiFlows : undefined,
+  };
+}
+
+function extractWorkspaceState(project: Project): Record<string, unknown> {
+  return {
+    items: project.items,
+    edges: project.edges,
+    plan: project.plan,
+    ...(project.viewport ? { viewport: project.viewport } : {}),
+    ...(project.schema ? { schema: project.schema } : {}),
+    ...(project.schemaViewport ? { schemaViewport: project.schemaViewport } : {}),
+    ...(project.workspaces ? { workspaces: project.workspaces } : {}),
+    ...(project.planning ? { planning: project.planning } : {}),
+    ...(project.openSourceIntegrations
+      ? { openSourceIntegrations: project.openSourceIntegrations }
+      : {}),
+    ...(project.designImports ? { designImports: project.designImports } : {}),
+    ...(project.uiFlows ? { uiFlows: project.uiFlows } : {}),
+  };
 }
 
 export const projectService = {
+  async listWorkspaces(): Promise<BackendWorkspace[]> {
+    const list = await apiRequest<BackendWorkspaceList>("/api/v1/workspaces?limit=100");
+    return list.items;
+  },
+
+  async createWorkspace(userId: string, name: string): Promise<BackendWorkspace> {
+    const created = await apiRequest<BackendWorkspace>("/api/v1/workspaces", {
+      method: "POST",
+      body: { name },
+    });
+    workspaceCache.set(userId, created.id);
+    return created;
+  },
+
+  setActiveWorkspace(userId: string, workspaceId: string): void {
+    workspaceCache.set(userId, workspaceId);
+  },
+
   async listProjects(userId: string): Promise<Project[]> {
-    const store = readStore();
-    const workspace = ensureWorkspace(store, userId);
-    return clone(
-      [...workspace.projects].sort(
-        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-      ),
+    const workspaceId = await resolveWorkspaceId(userId);
+    const list = await apiRequest<BackendProjectList>(
+      `/api/v1/workspaces/${workspaceId}/projects?limit=100`,
     );
+    return list.items
+      .map(toFrontendProject)
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   },
 
   async getProject(userId: string, projectId: string): Promise<Project | null> {
-    const store = readStore();
-    const workspace = ensureWorkspace(store, userId);
-    const project = workspace.projects.find((item) => item.id === projectId);
-    if (!project) return null;
-    project.lastAccessedAt = new Date().toISOString();
-    // Older projects store only table names and column names. Add the visual
-    // schema once, so the database editor can open them without data loss.
-    if (!project.schema) {
-      project.schema = deriveSchema(project.plan);
-    } else {
-      project.schema = normalizeSchema(project.schema);
+    const workspaceId = await resolveWorkspaceId(userId);
+    try {
+      const raw = await apiRequest<BackendProject>(
+        `/api/v1/workspaces/${workspaceId}/projects/${projectId}`,
+      );
+      const updated = await apiRequest<BackendProject>(
+        `/api/v1/workspaces/${workspaceId}/projects/${projectId}`,
+        {
+          method: "PATCH",
+          body: { touch_accessed: true },
+        },
+      ).catch(() => raw);
+      return toFrontendProject(updated);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 404) {
+        return null;
+      }
+      throw cause;
     }
-    writeStore(store);
-    return clone(project);
   },
 
   async createProject(
@@ -157,33 +200,36 @@ export const projectService = {
       planning?: ProjectPlanning;
     },
   ): Promise<Project> {
-    const store = readStore();
-    const workspace = ensureWorkspace(store, userId);
+    const workspaceId = await resolveWorkspaceId(userId);
     const template = getTemplate(input.templateId);
     const content = buildTemplate(input.templateId);
-    const now = new Date().toISOString();
-    const category = input.category?.trim();
-    const project: Project = {
-      id: makeId(slugify(input.name)),
-      name: input.name.trim(),
-      description: input.description.trim() || template.description,
-      templateId: input.templateId,
-      status: input.templateId === "blank" ? "Planning" : "Active",
-      createdAt: now,
-      updatedAt: now,
-      lastAccessedAt: now,
+    const schema = deriveSchema(content.plan);
+    const status: ProjectStatus = input.templateId === "blank" ? "Planning" : "Active";
+
+    const workspaceState: Record<string, unknown> = {
       items: content.items,
       edges: content.edges,
       plan: content.plan,
-      schema: deriveSchema(content.plan),
-      ...(category ? { category } : {}),
+      schema,
       ...(input.workspaces?.length ? { workspaces: input.workspaces } : {}),
       ...(input.planning ? { planning: input.planning } : {}),
     };
-    workspace.projects.unshift(project);
-    pushActivity(workspace, project.id, project.name, "planning", false);
-    writeStore(store);
-    return clone(project);
+
+    const created = await apiRequest<BackendProject>(
+      `/api/v1/workspaces/${workspaceId}/projects`,
+      {
+        method: "POST",
+        body: {
+          name: input.name.trim(),
+          description: input.description.trim() || template.description,
+          template_id: input.templateId,
+          status,
+          category: input.category?.trim() || null,
+          workspace_state: workspaceState,
+        },
+      },
+    );
+    return toFrontendProject(created);
   },
 
   async saveProject(
@@ -191,22 +237,28 @@ export const projectService = {
     project: Project,
     options: { touch?: boolean; activityKind?: ActivityKind | null } = {},
   ): Promise<Project> {
-    const store = readStore();
-    const workspace = ensureWorkspace(store, userId);
-    const index = workspace.projects.findIndex((item) => item.id === project.id);
-    if (index === -1) {
-      throw new Error("This project no longer exists.");
-    }
-    const next = clone(project);
-    if (options.touch !== false) {
-      next.updatedAt = new Date().toISOString();
-    }
-    workspace.projects[index] = next;
-    if (options.activityKind) {
-      pushActivity(workspace, next.id, next.name, options.activityKind, true);
-    }
-    writeStore(store);
-    return clone(next);
+    const workspaceId = await resolveWorkspaceId(userId);
+    const updated = await apiRequest<BackendProject>(
+      `/api/v1/workspaces/${workspaceId}/projects/${project.id}`,
+      {
+        method: "PATCH",
+        body: {
+          name: project.name,
+          description: project.description,
+          status: project.status,
+          category: project.category ?? null,
+          workspace_state: extractWorkspaceState(project),
+          touch_accessed: options.touch !== false,
+          ...(options.activityKind
+            ? {
+                activity_kind: options.activityKind,
+                activity_message: ACTIVITY_MESSAGES[options.activityKind],
+              }
+            : {}),
+        },
+      },
+    );
+    return toFrontendProject(updated);
   },
 
   async saveViewport(
@@ -214,15 +266,9 @@ export const projectService = {
     projectId: string,
     viewport: CanvasViewport,
   ): Promise<void> {
-    const store = readStore();
-    const workspace = ensureWorkspace(store, userId);
-    const index = workspace.projects.findIndex((item) => item.id === projectId);
-    if (index === -1) return;
-    workspace.projects[index] = {
-      ...workspace.projects[index],
-      viewport,
-    };
-    writeStore(store);
+    const current = await this.getProject(userId, projectId);
+    if (!current) return;
+    await this.saveProject(userId, { ...current, viewport }, { touch: false });
   },
 
   async saveSchemaViewport(
@@ -230,30 +276,34 @@ export const projectService = {
     projectId: string,
     viewport: CanvasViewport,
   ): Promise<void> {
-    const store = readStore();
-    const workspace = ensureWorkspace(store, userId);
-    const index = workspace.projects.findIndex((item) => item.id === projectId);
-    if (index === -1) return;
-    workspace.projects[index] = {
-      ...workspace.projects[index],
-      schemaViewport: viewport,
-    };
-    writeStore(store);
+    const current = await this.getProject(userId, projectId);
+    if (!current) return;
+    await this.saveProject(
+      userId,
+      { ...current, schemaViewport: viewport },
+      { touch: false },
+    );
   },
 
   async deleteProject(userId: string, projectId: string): Promise<void> {
-    const store = readStore();
-    const workspace = ensureWorkspace(store, userId);
-    workspace.projects = workspace.projects.filter((item) => item.id !== projectId);
-    workspace.activity = workspace.activity.filter(
-      (item) => item.projectId !== projectId,
-    );
-    writeStore(store);
+    const workspaceId = await resolveWorkspaceId(userId);
+    await apiRequest<void>(`/api/v1/workspaces/${workspaceId}/projects/${projectId}`, {
+      method: "DELETE",
+    });
   },
 
   async listActivity(userId: string, limit = 8): Promise<Activity[]> {
-    const store = readStore();
-    const workspace = ensureWorkspace(store, userId);
-    return clone(workspace.activity.slice(0, limit));
+    const workspaceId = await resolveWorkspaceId(userId);
+    const list = await apiRequest<BackendActivityList>(
+      `/api/v1/workspaces/${workspaceId}/projects/activity?limit=${limit}`,
+    );
+    return list.items.map((item) => ({
+      id: item.id,
+      projectId: item.project_id,
+      projectName: item.project_name,
+      kind: (item.kind as ActivityKind) || "architecture",
+      message: item.message,
+      at: item.created_at,
+    }));
   },
 };

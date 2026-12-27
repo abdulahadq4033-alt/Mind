@@ -11,6 +11,7 @@ import {
 } from "react";
 import { authService } from "@/lib/auth-service";
 import { integrationService } from "@/lib/integrations";
+import { clearWorkspaceCache } from "@/lib/project-service";
 import type { User } from "@/lib/types";
 
 type AuthContextValue = {
@@ -75,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await authService.signOut();
     // Ending a session drops every in-memory secret from the preview vault.
     integrationService.clearVault();
+    clearWorkspaceCache();
     setUser(null);
   }, []);
 
