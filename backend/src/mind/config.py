@@ -28,10 +28,15 @@ class Settings(BaseSettings):
     local_model_name: str = Field(default="llama3.2")
     inference_timeout_seconds: float = Field(default=30.0)
     inference_max_retries: int = Field(default=2)
+    cors_origins: str = Field(default="http://localhost:3000,http://127.0.0.1:3000")
 
     def allowed_project_id_set(self) -> set[str]:
         """Return configured MCP project allow-list as normalized UUID strings."""
         return {item.strip() for item in self.mcp_allowed_project_ids.split(",") if item.strip()}
+
+    def cors_origin_list(self) -> list[str]:
+        """Return configured CORS allowed origins."""
+        return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
 
 
 def get_settings() -> Settings:

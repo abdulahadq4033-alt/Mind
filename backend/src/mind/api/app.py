@@ -1,6 +1,7 @@
 """FastAPI application entrypoint."""
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -33,6 +34,14 @@ def create_app(
     """Create and configure the FastAPI application instance."""
     resolved_settings = settings or get_settings()
     app = FastAPI(title="Mind API", version="0.1.0")
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=resolved_settings.cors_origin_list(),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     if session_factory is not None:
         app.state.session_factory = session_factory
