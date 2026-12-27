@@ -384,10 +384,10 @@ function ExploreView({ onUse }: { onUse: (templateId: TemplateId) => void }) {
 
 function SettingsView() {
   const { user, updateProfile, signOut } = useAuth();
-  const router = useRouter();
   const [name, setName] = useState(user?.name ?? "");
   const [saving, setSaving] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
   const [prefs, setPrefs] = useState<Preferences>(() =>
     loadPreferences(user?.id ?? ""),
   );
@@ -458,10 +458,17 @@ function SettingsView() {
   const handleSignOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
+    setSignOutError("");
     try {
       await signOut();
-      router.replace("/login");
-    } finally {
+      /* Full navigation removes cached client state so Back cannot reopen protected pages. */
+      window.location.replace("/login");
+    } catch (cause) {
+      setSignOutError(
+        cause instanceof Error && cause.message
+          ? cause.message
+          : "Mind could not sign you out. Try again.",
+      );
       setSigningOut(false);
     }
   };
@@ -645,6 +652,11 @@ function SettingsView() {
           <Icon name="logout" size={15} />
           {signingOut ? "Signing out…" : "Sign out"}
         </button>
+        {signOutError && (
+          <p className="cc-setting-msg is-error" role="alert">
+            {signOutError}
+          </p>
+        )}
       </section>
     </div>
   );

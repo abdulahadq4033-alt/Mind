@@ -3052,6 +3052,15 @@
   padding: 5px;
 }
 
+.pm-error {
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 120, 110, 0.28);
+  border-radius: 8px;
+  color: #ffb4ad;
+  font-size: 12px;
+  line-height: 1.45;
+}
 .pm-foot {
   padding: 5px;
   border-top: 1px solid var(--line);

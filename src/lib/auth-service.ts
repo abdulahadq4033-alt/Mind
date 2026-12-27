@@ -239,5 +239,13 @@ export const authService = {
   async signOut(): Promise<void> {
     await wait(120);
     clearSession();
+    /* Do not report success when the stored session is still present. */
+    const remaining = readSession();
+    if (remaining) {
+      throw new AuthError(
+        "Mind could not end this session because the browser blocked storage changes. Close the tab or allow site storage, then try again.",
+        "storage_unavailable",
+      );
+    }
   },
 };

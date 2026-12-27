@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Icon } from "@/components/icon";
@@ -15,11 +15,11 @@ import { initials } from "@/lib/format";
  */
 export function ProfileMenu({ className }: { className?: string }) {
   const { user, signOut } = useAuth();
-  const router = useRouter();
   const pathname = usePathname();
   const reduce = useReducedMotion();
   const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,12 +53,18 @@ export function ProfileMenu({ className }: { className?: string }) {
   const handleSignOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
+    setSignOutError("");
     try {
       await signOut();
-      router.replace("/login");
-    } finally {
+      /* Full navigation removes cached client state so Back cannot reopen protected pages. */
+      window.location.replace("/login");
+    } catch (cause) {
+      setSignOutError(
+        cause instanceof Error && cause.message
+          ? cause.message
+          : "Mind could not sign you out. Try again.",
+      );
       setSigningOut(false);
-      setOpen(false);
     }
   };
 
@@ -128,6 +134,11 @@ export function ProfileMenu({ className }: { className?: string }) {
               </Link>
             </div>
             <div className="pm-foot">
+              {signOutError && (
+                <p className="pm-error" role="alert">
+                  {signOutError}
+                </p>
+              )}
               <button
                 type="button"
                 role="menuitem"
