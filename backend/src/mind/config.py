@@ -1,6 +1,6 @@
 """Application configuration loaded from environment variables."""
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +21,8 @@ class Settings(BaseSettings):
         default="postgresql+psycopg://mind:mind_dev_password@127.0.0.1:5433/mind_test"
     )
     mcp_allowed_project_ids: str = Field(default="")
+
+    # AI inference configuration (optional at startup; required when invoking model inference)
     groq_api_key: str | None = Field(default=None)
     groq_base_url: str = Field(default="https://api.groq.com/openai/v1")
     groq_model: str = Field(default="llama-3.3-70b-versatile")
@@ -28,8 +30,39 @@ class Settings(BaseSettings):
     local_model_name: str = Field(default="llama3.2")
     inference_timeout_seconds: float = Field(default=30.0)
     inference_max_retries: int = Field(default=2)
+
+    # Optional external integrations (validated if configured, never block startup when unset)
     github_token: str | None = Field(default=None)
+    supabase_url: str | None = Field(default=None)
+    supabase_anon_key: str | None = Field(default=None)
+    supabase_service_role_key: str | None = Field(default=None)
+    supabase_db_url: str | None = Field(default=None)
+    supabase_jwt_secret: str | None = Field(default=None)
+
     cors_origins: str = Field(default="http://localhost:3000,http://127.0.0.1:3000")
+
+    @model_validator(mode="after")
+    def _validate_startup_config(self) -> "Settings":
+        if not self.database_url.strip():
+            raise ValueError("DATABASE_URL must not be empty.")
+        if not self.database_url.startswith(("postgresql://", "postgresql+psycopg://")):
+            raise ValueError(
+                "DATABASE_URL must be a PostgreSQL connection string "
+                "(postgresql:// or postgresql+psycopg://)."
+            )
+        origins = self.cors_origin_list()
+        if not origins:
+            raise ValueError("CORS_ORIGINS must contain at least one allowed origin.")
+        for origin in origins:
+            if not origin.startswith(("http://", "https://")):
+                raise ValueError(
+                    f"CORS_ORIGINS entry '{origin}' must start with http:// or https://."
+                )
+        if self.supabase_url and not self.supabase_url.strip().startswith(
+            ("http://", "https://")
+        ):
+            raise ValueError("SUPABASE_URL must start with http:// or https:// when set.")
+        return self
 
     def allowed_project_id_set(self) -> set[str]:
         """Return configured MCP project allow-list as normalized UUID strings."""
