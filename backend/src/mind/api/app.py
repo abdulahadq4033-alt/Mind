@@ -30,6 +30,16 @@ class HealthResponse(BaseModel):
     environment: str
 
 
+class InferenceStatusResponse(BaseModel):
+    """Non-secret inference provider status for the frontend UI."""
+
+    mode: str
+    label: str
+    note: str
+    research: str
+    model: str | None = None
+
+
 def create_app(
     settings: Settings | None = None,
     session_factory: sessionmaker[Session] | None = None,
@@ -76,6 +86,32 @@ def create_app(
         return HealthResponse(
             status="ok",
             environment=resolved_settings.environment,
+        )
+
+    @app.get("/api/v1/inference/status", response_model=InferenceStatusResponse, tags=["system"])
+    def inference_status() -> InferenceStatusResponse:
+        if resolved_settings.groq_api_key:
+            return InferenceStatusResponse(
+                mode="model",
+                label="Groq AI Planner (FastAPI)",
+                note="Provider-independent inference active via Groq.",
+                research="FastAPI LangGraph Orchestrator + GitHub REST API",
+                model=resolved_settings.groq_model,
+            )
+        if resolved_settings.local_model_url:
+            return InferenceStatusResponse(
+                mode="model",
+                label="Local OpenAI-Compatible Planner (FastAPI)",
+                note="Provider-independent inference active via local model endpoint.",
+                research="FastAPI LangGraph Orchestrator + GitHub REST API",
+                model=resolved_settings.local_model_name,
+            )
+        return InferenceStatusResponse(
+            mode="local",
+            label="Deterministic Planner (FastAPI)",
+            note="No AI provider key configured; deterministic fallback active.",
+            research="FastAPI Planning Harness + GitHub REST API",
+            model=None,
         )
 
     return app

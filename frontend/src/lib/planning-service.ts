@@ -1,3 +1,5 @@
+import { apiRequest } from "@/lib/api-client";
+import { resolveWorkspaceId } from "@/lib/project-service";
 import { validateProposal, type PlanningProposal } from "@/lib/workspaces";
 
 /* ------------------------------------------------------------------ */
@@ -237,5 +239,43 @@ export const planningService = {
     } catch (cause) {
       throw friendlyError(cause, signal);
     }
+  },
+
+  async getBackendInferenceStatus(signal?: AbortSignal): Promise<PlanningStatus> {
+    try {
+      const data = await apiRequest<PlanningStatus>("/api/v1/inference/status", {
+        method: "GET",
+        signal,
+        skipAuthRedirect: true,
+      });
+      return asStatus(data);
+    } catch {
+      return DEFAULT_STATUS;
+    }
+  },
+
+  async createBackendSession(
+    userId: string,
+    projectId: string,
+    objective: string,
+  ): Promise<{ id: string; status: string; proposal_id: string | null }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ id: string; status: string; proposal_id: string | null }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/planning/sessions`,
+      {
+        method: "POST",
+        body: { objective },
+      },
+    );
+  },
+
+  async listBackendSessions(
+    userId: string,
+    projectId: string,
+  ): Promise<{ items: Array<{ id: string; objective: string; status: string }> }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ items: Array<{ id: string; objective: string; status: string }> }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/planning/sessions`,
+    );
   },
 };
