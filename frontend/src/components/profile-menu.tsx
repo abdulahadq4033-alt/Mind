@@ -69,7 +69,23 @@ export function ProfileMenu({ className }: { className?: string }) {
   };
 
   return (
-    <div className={cx("pm", className)} ref={rootRef}>
+    <div className={cx("pm", className)} ref={rootRef} style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+      {user.isDemo && (
+        <span
+          className="mono-label"
+          style={{
+            padding: "3px 8px",
+            borderRadius: "999px",
+            border: "1px solid var(--line-strong, rgba(255,255,255,0.16))",
+            background: "rgba(255,255,255,0.04)",
+            fontSize: "10px",
+            letterSpacing: "0.08em",
+          }}
+          title="Signed in with development-only Demo Auth Provider"
+        >
+          DEMO MODE
+        </span>
+      )}
       <button
         type="button"
         className={cx("pm-trigger", open && "is-open")}

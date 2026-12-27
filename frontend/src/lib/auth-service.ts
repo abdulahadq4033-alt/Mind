@@ -1,4 +1,5 @@
 import { ApiError, apiRequest } from "@/lib/api-client";
+import type { AuthProviderAdapter } from "@/lib/auth-provider";
 import type { User } from "@/lib/types";
 
 export type AuthErrorCode =
@@ -23,6 +24,8 @@ type BackendUserResponse = {
   email: string;
   name: string;
   created_at: string;
+  is_demo?: boolean;
+  auth_provider?: "demo" | "local" | "supabase";
 };
 
 function toUser(payload: BackendUserResponse): User {
@@ -31,6 +34,8 @@ function toUser(payload: BackendUserResponse): User {
     name: payload.name,
     email: payload.email,
     createdAt: payload.created_at,
+    isDemo: Boolean(payload.is_demo),
+    authProvider: payload.auth_provider ?? (payload.is_demo ? "demo" : "local"),
   };
 }
 
@@ -57,7 +62,12 @@ function mapApiError(cause: unknown, fallbackMessage: string): AuthError {
   );
 }
 
-export const authService = {
+export const DemoAuthProvider: AuthProviderAdapter & {
+  signInWithGoogle(): Promise<User>;
+  requestPasswordReset(_email: string): Promise<void>;
+} = {
+  name: "demo",
+
   async getSession(): Promise<User | null> {
     try {
       const user = await apiRequest<BackendUserResponse>("/api/v1/auth/me", {
@@ -84,6 +94,18 @@ export const authService = {
       return toUser(user);
     } catch (cause) {
       throw mapApiError(cause, "Sign-in failed.");
+    }
+  },
+
+  async signInDemo(): Promise<User> {
+    try {
+      const user = await apiRequest<BackendUserResponse>("/api/v1/auth/demo", {
+        method: "POST",
+        skipAuthRedirect: true,
+      });
+      return toUser(user);
+    } catch (cause) {
+      throw mapApiError(cause, "Demo sign-in failed.");
     }
   },
 
@@ -140,3 +162,5 @@ export const authService = {
     );
   },
 };
+
+export const authService = DemoAuthProvider;

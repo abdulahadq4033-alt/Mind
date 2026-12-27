@@ -8,7 +8,6 @@ import { cx } from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
 import { AuthError } from "@/lib/auth-service";
 import { isValidEmail } from "@/lib/format";
-import { DEMO_PASSWORD, DEMO_USER } from "@/lib/seed";
 
 function Spinner() {
   return <span className="spinner" aria-hidden="true" />;
@@ -123,7 +122,7 @@ function PasswordField({
 
 export function LoginForm() {
   const router = useRouter();
-  const { user, loading: authLoading, signIn, signInWithGoogle } = useAuth();
+  const { user, loading: authLoading, signIn, signInDemo, signInWithGoogle } = useAuth();
   const ids = useId();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -133,7 +132,7 @@ export function LoginForm() {
     tone: "error" | "info";
     message: string;
   } | null>(null);
-  const [busy, setBusy] = useState<"email" | "google" | null>(null);
+  const [busy, setBusy] = useState<"email" | "google" | "demo" | null>(null);
 
   useEffect(() => {
     if (!authLoading && user) router.replace("/app");
@@ -190,9 +189,29 @@ export function LoginForm() {
     }
   };
 
+  const handleDemo = async () => {
+    setBanner(null);
+    setBusy("demo");
+    try {
+      await signInDemo();
+      router.replace("/app");
+    } catch (error) {
+      if (error instanceof AuthError) {
+        setBanner({ tone: "error", message: error.message });
+      } else {
+        setBanner({
+          tone: "error",
+          message: "Demo sign-in is unavailable. Ensure the Mind backend is running.",
+        });
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const fillDemo = () => {
-    setEmail(DEMO_USER.email);
-    setPassword(DEMO_PASSWORD);
+    setEmail("demo@mind.local");
+    setPassword("MindDemo123!");
     setErrors({});
     setBanner(null);
   };
@@ -210,6 +229,16 @@ export function LoginForm() {
         disabled={busy !== null}
         onClick={handleGoogle}
       />
+
+      <button
+        type="button"
+        className="auth-google"
+        onClick={handleDemo}
+        disabled={busy !== null}
+      >
+        {busy === "demo" ? <Spinner /> : <Icon name="lock" size={16} />}
+        {busy === "demo" ? "Entering demo…" : "Continue with Demo Account"}
+      </button>
 
       {banner && <AuthBanner tone={banner.tone}>{banner.message}</AuthBanner>}
 
@@ -299,9 +328,9 @@ export function LoginForm() {
 
       <div className="auth-demo">
         <div>
-          <span className="mono-label">PREVIEW ACCOUNT</span>
+          <span className="mono-label">DEMO ACCOUNT (DEV ONLY)</span>
           <p>
-            {DEMO_USER.email} · {DEMO_PASSWORD}
+            demo@mind.local · MindDemo123!
           </p>
         </div>
         <button
@@ -320,7 +349,7 @@ export function LoginForm() {
 
       <p className="auth-footnote">
         <Icon name="lock" size={13} />
-        Preview sign-in. Accounts stay in this browser.
+        Development session sign-in backed by Mind API.
       </p>
     </>
   );

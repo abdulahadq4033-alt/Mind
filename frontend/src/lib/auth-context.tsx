@@ -18,6 +18,7 @@ type AuthContextValue = {
   user: User | null;
   loading: boolean;
   signIn: (email: string, password: string, remember: boolean) => Promise<User>;
+  signInDemo: () => Promise<User>;
   signUp: (name: string, email: string, password: string) => Promise<User>;
   signInWithGoogle: () => Promise<User>;
   signOut: () => Promise<void>;
@@ -57,6 +58,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const signInDemo = useCallback(async () => {
+    const next = await authService.signInDemo();
+    setUser(next);
+    return next;
+  }, []);
+
   const signUp = useCallback(
     async (name: string, email: string, password: string) => {
       const next = await authService.signUp(name, email, password);
@@ -95,12 +102,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       loading,
       signIn,
+      signInDemo,
       signUp,
       signInWithGoogle,
       signOut,
       updateProfile,
     }),
-    [user, loading, signIn, signUp, signInWithGoogle, signOut, updateProfile],
+    [user, loading, signIn, signInDemo, signUp, signInWithGoogle, signOut, updateProfile],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

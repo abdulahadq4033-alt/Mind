@@ -16,7 +16,9 @@ from mind.api.deps import (
     DbSession,
 )
 from mind.config import get_settings
+from mind.repositories.models import User
 from mind.services.auth import AuthService
+from mind.services.auth_provider import DEMO_EMAIL, DemoAuthProvider
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -53,10 +55,24 @@ class UserResponse(BaseModel):
     email: str
     name: str
     created_at: datetime
+    is_demo: bool = False
+    auth_provider: str = "local"
+
+
+def _to_user_response(user: User, *, demo_enabled: bool) -> UserResponse:
+    is_demo = demo_enabled and user.email.lower() == DEMO_EMAIL
+    return UserResponse(
+        id=user.id,
+        email=user.email,
+        name=user.name,
+        created_at=user.created_at,
+        is_demo=is_demo,
+        auth_provider="demo" if is_demo else "local",
+    )
 
 
 def _set_auth_cookies(response: Response, *, raw_token: str, expires_at: datetime) -> None:
-    is_prod = get_settings().environment.lower() == "production"
+    is_prod = get_settings().is_production
     max_age = max(int((expires_at - datetime.now(UTC)).total_seconds()), 60)
     csrf_token = secrets.token_urlsafe(24)
 
@@ -92,6 +108,7 @@ def register(
     session: DbSession,
 ) -> UserResponse:
     """Register a new user and set an HttpOnly session cookie."""
+    settings = get_settings()
     user, raw_token, expires_at = AuthService(session).register(
         email=payload.email,
         name=payload.name,
@@ -99,7 +116,7 @@ def register(
         remember=payload.remember,
     )
     _set_auth_cookies(response, raw_token=raw_token, expires_at=expires_at)
-    return UserResponse.model_validate(user)
+    return _to_user_response(user, demo_enabled=settings.demo_auth_enabled)
 
 
 @router.post("/login", response_model=UserResponse)
@@ -109,13 +126,30 @@ def login(
     session: DbSession,
 ) -> UserResponse:
     """Authenticate with email and password and set an HttpOnly session cookie."""
-    user, raw_token, expires_at = AuthService(session).login(
+    settings = get_settings()
+    result = DemoAuthProvider(
+        session, demo_enabled=settings.demo_auth_enabled
+    ).authenticate_credentials(
         email=payload.email,
         password=payload.password,
         remember=payload.remember,
     )
-    _set_auth_cookies(response, raw_token=raw_token, expires_at=expires_at)
-    return UserResponse.model_validate(user)
+    _set_auth_cookies(response, raw_token=result.raw_token, expires_at=result.expires_at)
+    return _to_user_response(result.user, demo_enabled=settings.demo_auth_enabled)
+
+
+@router.post("/demo", response_model=UserResponse)
+def demo_login(
+    response: Response,
+    session: DbSession,
+) -> UserResponse:
+    """Authenticate as the development-only demo user when ENABLE_DEMO_AUTH=true."""
+    settings = get_settings()
+    result = DemoAuthProvider(
+        session, demo_enabled=settings.demo_auth_enabled
+    ).authenticate_demo(remember=True)
+    _set_auth_cookies(response, raw_token=result.raw_token, expires_at=result.expires_at)
+    return _to_user_response(result.user, demo_enabled=settings.demo_auth_enabled)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
@@ -134,7 +168,8 @@ def logout(
 @router.get("/me", response_model=UserResponse)
 def me(current_user: CurrentUser) -> UserResponse:
     """Return the currently authenticated user."""
-    return UserResponse.model_validate(current_user)
+    settings = get_settings()
+    return _to_user_response(current_user, demo_enabled=settings.demo_auth_enabled)
 
 
 @router.patch("/me", response_model=UserResponse)
@@ -144,5 +179,6 @@ def update_me(
     session: DbSession,
 ) -> UserResponse:
     """Update the currently authenticated user's profile."""
+    settings = get_settings()
     updated = AuthService(session).update_profile(current_user, name=payload.name)
-    return UserResponse.model_validate(updated)
+    return _to_user_response(updated, demo_enabled=settings.demo_auth_enabled)

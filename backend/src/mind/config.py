@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     )
 
     environment: str = Field(default="development")
+    app_env: str | None = Field(default=None)
+    enable_demo_auth: bool = Field(default=True)
     database_url: str = Field(
         default="postgresql+psycopg://mind:mind_dev_password@127.0.0.1:5433/mind"
     )
@@ -71,6 +73,17 @@ class Settings(BaseSettings):
     def cors_origin_list(self) -> list[str]:
         """Return configured CORS allowed origins."""
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+
+    @property
+    def is_production(self) -> bool:
+        """Return True when running in production via APP_ENV or ENVIRONMENT."""
+        effective = (self.app_env or self.environment).strip().lower()
+        return effective == "production"
+
+    @property
+    def demo_auth_enabled(self) -> bool:
+        """Demo authentication is only permitted outside production when explicitly enabled."""
+        return bool(self.enable_demo_auth) and not self.is_production
 
 
 def get_settings() -> Settings:

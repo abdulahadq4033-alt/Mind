@@ -3,6 +3,8 @@ export type User = {
   name: string;
   email: string;
   createdAt: string;
+  isDemo?: boolean;
+  authProvider?: "demo" | "local" | "supabase";
 };
 
 export type ProjectStatus = "Active" | "Planning" | "Review" | "Archived";
