@@ -384,6 +384,26 @@ def create_mcp_server(
                     depth=req.depth,
                     max_nodes=req.max_nodes,
                 )
+                from mind.services.documentation import DocumentIngestionService
+
+                docs, props = DocumentIngestionService(session).list_documents_and_proposals(
+                    project_id=req.project_id
+                )
+                approved_doc_ids = {
+                    p.document_id for p in props if p.status in {"approved", "partially_approved"}
+                }
+                data["approved_documents"] = [
+                    {
+                        "id": str(d.id),
+                        "filename": d.filename,
+                        "version": d.version,
+                        "last_processed_at": d.last_processed_at.isoformat()
+                        if d.last_processed_at
+                        else None,
+                    }
+                    for d in docs
+                    if d.id in approved_doc_ids and d.ingestion_status == "processed"
+                ]
                 rev = int(data.pop("revision"))
                 return _ok(data, rev)
         except ValidationError as exc:

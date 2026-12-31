@@ -907,6 +907,7 @@ export function WorkspaceCanvas({
                 data-edge-from={edge.from}
                 data-edge-to={edge.to}
               >
+                <path className="mws-edge-shadow" d={geometry.d} />
                 <path className="mws-edge-path" d={geometry.d} />
                 {active && <path className="mws-edge-flow" d={geometry.d} />}
                 {active && (

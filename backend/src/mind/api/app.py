@@ -9,6 +9,7 @@ from mind.api.actions import router as actions_router
 from mind.api.auth import router as auth_router
 from mind.api.context_registry import router as context_registry_router
 from mind.api.designs import router as designs_router
+from mind.api.documentation import router as documentation_router
 from mind.api.errors import register_exception_handlers
 from mind.api.flows import router as flows_router
 from mind.api.graph import router as graph_router
@@ -92,6 +93,7 @@ def create_app(
     app.include_router(intelligence_router)
     app.include_router(infrastructure_router)
     app.include_router(harness_router)
+    app.include_router(documentation_router)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:

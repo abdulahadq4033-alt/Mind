@@ -142,16 +142,6 @@ const DesignImporterWorkspace = dynamic(
   },
 );
 
-const Architecture3DView = dynamic(
-  () => import("@/components/workspace/architecture-3d-view").then((m) => m.Architecture3DView),
-  { ssr: false },
-);
-
-const Database3DView = dynamic(
-  () => import("@/components/workspace/database-3d-view").then((m) => m.Database3DView),
-  { ssr: false },
-);
-
 const InfrastructureWorkspace = dynamic(
   () =>
     import("@/components/workspace/infrastructure-workspace").then(
@@ -162,6 +152,14 @@ const InfrastructureWorkspace = dynamic(
 
 const AgentHandoffView = dynamic(
   () => import("@/components/workspace/agent-handoff").then((m) => m.AgentHandoffView),
+  { ssr: false },
+);
+
+const DocumentationWorkspace = dynamic(
+  () =>
+    import("@/components/workspace/documentation-workspace").then(
+      (m) => m.DocumentationWorkspace,
+    ),
   { ssr: false },
 );
 
@@ -287,8 +285,6 @@ function Workspace({ projectId }: { projectId: string }) {
     selectedNode: RepoGraphNode | null;
   } | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
-  const [archDim, setArchDim] = useState<"3d" | "2d">("3d");
-  const [dbDim, setDbDim] = useState<"3d" | "2d">("3d");
   const [infraKey, setInfraKey] = useState(0);
   const [chatMessages, setChatMessages] = useState<
     Array<{
@@ -1283,11 +1279,13 @@ function Workspace({ projectId }: { projectId: string }) {
       ? activeWorkspace.type
       : (view as WorkspaceView);
   const infraActive = !graphActive && !explorerActive && !designActive && !handoffActive && activeType === "infrastructure";
+  const docsActive = !graphActive && !explorerActive && !designActive && !handoffActive && activeType === "documentation";
   const canvasView: WorkspaceView = schemaDriven ? "architecture" : activeType;
   const hasLens =
     !graphActive &&
     !explorerActive &&
     !designActive &&
+    !docsActive &&
     activeType !== "architecture" &&
     activeType !== "database";
   const schemaLensVisible =
@@ -1811,6 +1809,18 @@ function Workspace({ projectId }: { projectId: string }) {
           <div className="mws-stage">
             {handoffActive ? (
               <AgentHandoffView project={project} onToast={setToast} />
+            ) : docsActive ? (
+              <DocumentationWorkspace
+                key={project.id}
+                project={project}
+                onOpenView={switchView}
+                onToast={setToast}
+                onProjectReload={async () => {
+                  if (!user) return;
+                  const fresh = await projectService.getProject(user.id, project.id);
+                  if (fresh) setProject(fresh);
+                }}
+              />
             ) : infraActive ? (
               <InfrastructureWorkspace key={`${project.id}-${infraKey}`} project={project} onToast={setToast} />
             ) : designActive ? (
@@ -1864,111 +1874,46 @@ function Workspace({ projectId }: { projectId: string }) {
           )}
         >
           {dbActive ? (
-            dbDim === "3d" ? (
-              <Database3DView
-                schema={schema}
-                selectedTableId={dbSelection?.kind === "table" ? dbSelection.id : null}
-                onSelectTable={(tableId) => {
-                  handleDbSelect({ kind: "table", id: tableId });
-                  setDbInspectorOpen(true);
-                }}
-                onSwitch2D={() => setDbDim("2d")}
-              />
-            ) : (
-              <div style={{ position: "relative", width: "100%", height: "100%" }}>
-                <button
-                  type="button"
-                  onClick={() => setDbDim("3d")}
-                  style={{
-                    position: "absolute",
-                    top: 12,
-                    right: 16,
-                    zIndex: 15,
-                    padding: "4px 10px",
-                    fontSize: 11,
-                    borderRadius: 6,
-                    border: "1px solid rgba(255,255,255,0.18)",
-                    background: "rgba(12,14,18,0.88)",
-                    color: "#f8fafc",
-                    cursor: "pointer",
-                  }}
-                >
-                  3D View
-                </button>
-                <DatabaseEditor
-                  schema={schema}
-                  projectName={project.name}
-                  viewport={dbViewport}
-                  needsFit={needsDbFit}
-                  selection={dbSelection}
-                  canUndo={historyState.undo > 0}
-                  canRedo={historyState.redo > 0}
-                  onViewportChange={handleDbViewportChange}
-                  onFitComplete={() => setNeedsDbFit(false)}
-                  onSelect={handleDbSelect}
-                  onChange={updateSchema}
-                  onUndo={undo}
-                  onRedo={redo}
-                  onToast={setToast}
-                />
-              </div>
-            )
-          ) : archDim === "3d" ? (
-            <Architecture3DView
-              nodes={project.items.filter((i): i is CanvasNode => i.kind === "node")}
-              edges={project.edges}
-              selectedIds={selectedIds}
-              onSelectNode={(id) => {
-                handleSelect([id]);
-                setInspectorOpen(true);
-              }}
-              onSwitch2D={() => setArchDim("2d")}
+            <DatabaseEditor
+              schema={schema}
+              projectName={project.name}
+              viewport={dbViewport}
+              needsFit={needsDbFit}
+              selection={dbSelection}
+              canUndo={historyState.undo > 0}
+              canRedo={historyState.redo > 0}
+              onViewportChange={handleDbViewportChange}
+              onFitComplete={() => setNeedsDbFit(false)}
+              onSelect={handleDbSelect}
+              onChange={updateSchema}
+              onUndo={undo}
+              onRedo={redo}
+              onToast={setToast}
             />
           ) : (
-            <div style={{ position: "relative", width: "100%", height: "100%" }}>
-              <button
-                type="button"
-                onClick={() => setArchDim("3d")}
-                style={{
-                  position: "absolute",
-                  top: 12,
-                  right: 16,
-                  zIndex: 15,
-                  padding: "4px 10px",
-                  fontSize: 11,
-                  borderRadius: 6,
-                  border: "1px solid rgba(255,255,255,0.18)",
-                  background: "rgba(12,14,18,0.88)",
-                  color: "#f8fafc",
-                  cursor: "pointer",
-                }}
-              >
-                3D Architecture
-              </button>
-              <WorkspaceCanvas
-                projectId={project.id}
-                items={project.items}
-                edges={project.edges}
-                view={canvasView}
-                tool={tool}
-                addType={addType}
-                selectedIds={selectedIds}
-                viewport={viewport}
-                spaceHeld={spaceHeld}
-                needsFit={needsFit}
-                onViewportChange={handleViewportChange}
-                onFitComplete={() => setNeedsFit(false)}
-                onSelect={handleSelect}
-                onToolChange={setToolState}
-                onAddItem={addItemAt}
-                onAddEdge={addEdge}
-                onMoveItems={moveItems}
-                onRequestAddNode={() => {
-                  setPaletteOpen(true);
-                  setToolState("select");
-                }}
-              />
-            </div>
+            <WorkspaceCanvas
+              projectId={project.id}
+              items={project.items}
+              edges={project.edges}
+              view={canvasView}
+              tool={tool}
+              addType={addType}
+              selectedIds={selectedIds}
+              viewport={viewport}
+              spaceHeld={spaceHeld}
+              needsFit={needsFit}
+              onViewportChange={handleViewportChange}
+              onFitComplete={() => setNeedsFit(false)}
+              onSelect={handleSelect}
+              onToolChange={setToolState}
+              onAddItem={addItemAt}
+              onAddEdge={addEdge}
+              onMoveItems={moveItems}
+              onRequestAddNode={() => {
+                setPaletteOpen(true);
+                setToolState("select");
+              }}
+            />
           )}
 
           {!dbActive && (
