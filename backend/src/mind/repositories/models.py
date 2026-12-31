@@ -851,3 +851,44 @@ class MLModelRecord(Base):
         nullable=False,
         server_default=func.now(),
     )
+
+
+class HarnessRun(Base):
+    """Persisted AI Engineering Harness execution run with approval and verification state."""
+
+    __tablename__ = "harness_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'waiting_for_approval', 'completed', 'failed', 'cancelled')",
+            name="ck_harness_runs_status",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    objective: Mapped[str] = mapped_column(Text, nullable=False)
+    workspace_section: Mapped[str] = mapped_column(String(64), nullable=False, default="architecture")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="running")
+    context_refs: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    task_plan: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    tool_calls: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    pending_approval: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    files_changed: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    verification_results: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )

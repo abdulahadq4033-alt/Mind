@@ -26,6 +26,7 @@ import { useAuth } from "@/lib/auth-context";
 import { PlanningServiceError, planningService } from "@/lib/planning-service";
 import { openSourceService } from "@/lib/opensource-service";
 import { graphService } from "@/lib/graph-service";
+import { harnessService } from "@/lib/harness-service";
 import { intelligenceService } from "@/lib/intelligence-service";
 import { infrastructureService } from "@/lib/infrastructure-service";
 import { projectService } from "@/lib/project-service";
@@ -295,6 +296,7 @@ function Workspace({ projectId }: { projectId: string }) {
       role: "user" | "assistant";
       text: string;
       contextLabel?: string;
+      pendingRunId?: string;
     }>
   >([]);
 
@@ -1468,13 +1470,33 @@ function Workspace({ projectId }: { projectId: string }) {
         return;
       }
 
-      if (infraActive && /\b(add|introduce|redis|docker|load balancer|nginx|cache|modify)\b/i.test(prompt)) {
-        const res = await infrastructureService.modifyInfrastructure(userId, project.id, prompt);
-        if (res.modified) setInfraKey((k) => k + 1);
-        setChatMessages((prev) => [
-          ...prev,
-          { id: makeId("msg"), role: "assistant", text: res.summary, contextLabel: activeContextLabel },
-        ]);
+      if (
+        infraActive ||
+        /\b(harness|add redis|introduce docker|add load balancer)\b/i.test(prompt)
+      ) {
+        const run = await harnessService.startRun(userId, project.id, prompt, activeType);
+        if (run.status === "waiting_for_approval" && run.pending_approval) {
+          setChatMessages((prev) => [
+            ...prev,
+            {
+              id: makeId("msg"),
+              role: "assistant",
+              text: `${run.summary} (${run.pending_approval?.tool}: ${run.pending_approval?.reason})`,
+              contextLabel: activeContextLabel,
+              pendingRunId: run.id,
+            },
+          ]);
+        } else {
+          setChatMessages((prev) => [
+            ...prev,
+            {
+              id: makeId("msg"),
+              role: "assistant",
+              text: run.summary,
+              contextLabel: activeContextLabel,
+            },
+          ]);
+        }
         setPlanPrompt("");
         return;
       }
@@ -2172,6 +2194,57 @@ function Workspace({ projectId }: { projectId: string }) {
                       {msg.role === "user" ? "You" : "Mind"}:
                     </strong>
                     <span>{msg.text}</span>
+                    {msg.pendingRunId && (
+                      <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                        <button
+                          type="button"
+                          className="mws-insp-add"
+                          onClick={async () => {
+                            if (!project) return;
+                            try {
+                              const done = await harnessService.approveRun(
+                                userId,
+                                project.id,
+                                msg.pendingRunId!,
+                              );
+                              setInfraKey((k) => k + 1);
+                              setChatMessages((prev) =>
+                                prev.map((m) =>
+                                  m.id === msg.id ? { ...m, pendingRunId: undefined } : m,
+                                ).concat({
+                                  id: makeId("msg"),
+                                  role: "assistant",
+                                  text: done.summary,
+                                  contextLabel: activeContextLabel,
+                                }),
+                              );
+                            } catch (e) {
+                              setPlanNotice({
+                                tone: "error",
+                                text: e instanceof Error ? e.message : "Approval failed.",
+                              });
+                            }
+                          }}
+                        >
+                          Approve & Execute
+                        </button>
+                        <button
+                          type="button"
+                          className="mws-text-action"
+                          onClick={async () => {
+                            if (!project) return;
+                            await harnessService.cancelRun(userId, project.id, msg.pendingRunId!);
+                            setChatMessages((prev) =>
+                              prev.map((m) =>
+                                m.id === msg.id ? { ...m, pendingRunId: undefined } : m,
+                              ),
+                            );
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
