@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { onUnauthorizedResponse } from "@/lib/api-client";
 import { authService } from "@/lib/auth-service";
 import { integrationService } from "@/lib/integrations";
 import { clearWorkspaceCache } from "@/lib/project-service";
@@ -19,6 +20,7 @@ type AuthContextValue = {
   loading: boolean;
   signIn: (email: string, password: string, remember: boolean) => Promise<User>;
   signInDemo: () => Promise<User>;
+  enterDemoWorkspace: (email: string) => Promise<User>;
   signUp: (name: string, email: string, password: string) => Promise<User>;
   signInWithGoogle: () => Promise<User>;
   signOut: () => Promise<void>;
@@ -49,6 +51,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  useEffect(() => {
+    return onUnauthorizedResponse(() => {
+      clearWorkspaceCache();
+      setUser(null);
+    });
+  }, []);
+
   const signIn = useCallback(
     async (email: string, password: string, remember: boolean) => {
       const next = await authService.signIn(email, password, remember);
@@ -60,6 +69,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInDemo = useCallback(async () => {
     const next = await authService.signInDemo();
+    clearWorkspaceCache();
+    setUser(next);
+    return next;
+  }, []);
+
+  const enterDemoWorkspace = useCallback(async (email: string) => {
+    const next = await authService.enterDemoWorkspace(email);
+    clearWorkspaceCache();
     setUser(next);
     return next;
   }, []);
@@ -103,12 +120,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       signIn,
       signInDemo,
+      enterDemoWorkspace,
       signUp,
       signInWithGoogle,
       signOut,
       updateProfile,
     }),
-    [user, loading, signIn, signInDemo, signUp, signInWithGoogle, signOut, updateProfile],
+    [user, loading, signIn, signInDemo, enterDemoWorkspace, signUp, signInWithGoogle, signOut, updateProfile],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

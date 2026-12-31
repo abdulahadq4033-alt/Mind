@@ -46,6 +46,12 @@ class UpdateProfileRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 
 
+class DemoSessionRequest(BaseModel):
+    """Request payload for creating a restricted guest demo session."""
+
+    email: str = Field(min_length=3, max_length=320)
+
+
 class UserResponse(BaseModel):
     """Public user representation (never includes password_hash)."""
 
@@ -57,17 +63,39 @@ class UserResponse(BaseModel):
     created_at: datetime
     is_demo: bool = False
     auth_provider: str = "local"
+    role: str = "user"
+
+
+class DemoWorkspaceSummary(BaseModel):
+    """Summary of the initialized demo workspace."""
+
+    id: uuid.UUID
+    name: str
+
+
+class DemoSessionResponse(BaseModel):
+    """Response payload for guest demo session creation."""
+
+    success: bool = True
+    session_type: str = "demo"
+    user: UserResponse
+    workspace: DemoWorkspaceSummary
 
 
 def _to_user_response(user: User, *, demo_enabled: bool) -> UserResponse:
-    is_demo = demo_enabled and user.email.lower() == DEMO_EMAIL
+    prefs = dict(user.preferences or {})
+    is_demo = demo_enabled and (
+        user.email.lower() == DEMO_EMAIL or bool(prefs.get("is_demo"))
+    )
+    public_email = str(prefs.get("visitor_email") or user.email) if is_demo else user.email
     return UserResponse(
         id=user.id,
-        email=user.email,
+        email=public_email,
         name=user.name,
         created_at=user.created_at,
         is_demo=is_demo,
         auth_provider="demo" if is_demo else "local",
+        role="demo" if is_demo else "user",
     )
 
 
@@ -150,6 +178,31 @@ def demo_login(
     ).authenticate_demo(remember=True)
     _set_auth_cookies(response, raw_token=result.raw_token, expires_at=result.expires_at)
     return _to_user_response(result.user, demo_enabled=settings.demo_auth_enabled)
+
+
+@router.post("/demo/session", response_model=DemoSessionResponse)
+def create_guest_demo_session(
+    payload: DemoSessionRequest,
+    request: Request,
+    response: Response,
+    session: DbSession,
+) -> DemoSessionResponse:
+    """Create a restricted guest demo session and isolated demo workspace from a visitor email."""
+    settings = get_settings()
+    client_host = request.client.host if request.client else "unknown"
+    result, workspace = DemoAuthProvider(
+        session, demo_enabled=settings.demo_auth_enabled
+    ).authenticate_guest_demo(
+        email=payload.email,
+        client_key=client_host,
+    )
+    _set_auth_cookies(response, raw_token=result.raw_token, expires_at=result.expires_at)
+    return DemoSessionResponse(
+        success=True,
+        session_type="demo",
+        user=_to_user_response(result.user, demo_enabled=settings.demo_auth_enabled),
+        workspace=DemoWorkspaceSummary(id=workspace.id, name=workspace.name),
+    )
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)

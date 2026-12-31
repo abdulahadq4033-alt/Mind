@@ -2,24 +2,32 @@
 
 from __future__ import annotations
 
+import hashlib
+import time
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 import jwt
 from jwt import PyJWKClient
 from sqlalchemy.orm import Session
 
-from mind.domain.errors import ForbiddenError, ProviderError, UnauthorizedError
+from mind.domain.errors import ForbiddenError, ProviderError, UnauthorizedError, ValidationFailedError
 from mind.repositories.auth import AuthRepository
-from mind.repositories.models import User
-from mind.services.auth import AuthService, hash_password
+from mind.repositories.models import User, Workspace
+from mind.services.auth import AuthService, _normalize_email, hash_password
+from mind.services.demo_workspace import ensure_demo_workspace_seeded
 
 DEMO_EMAIL = "demo@mind.local"
 DEMO_PASSWORD = "MindDemo123!"
 DEMO_ALT_PASSWORDS = {DEMO_PASSWORD, "MindDemo@2026"}
 DEMO_NAME = "Mind Demo Architect"
+_GUEST_DEMO_HOURS = 4
+_RATE_WINDOW_SECONDS = 60
+_RATE_LIMIT_MAX = 20
+_DEMO_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
 
 _JWKS_CLIENTS: dict[str, PyJWKClient] = {}
 
@@ -84,6 +92,7 @@ class DemoAuthProvider:
             )
             self._session.flush()
 
+        ensure_demo_workspace_seeded(self._session, user)
         raw_token, expires_at = self._auth._issue_session(user.id, remember=remember)
         self._session.commit()
         return AuthResult(
@@ -92,6 +101,64 @@ class DemoAuthProvider:
             expires_at=expires_at,
             is_demo=True,
             provider=self.provider_name,
+        )
+
+    def authenticate_guest_demo(
+        self,
+        *,
+        email: str,
+        client_key: str = "global",
+    ) -> tuple[AuthResult, Workspace]:
+        """Create a restricted, isolated guest demo session and workspace from a visitor email."""
+        if not self._demo_enabled:
+            raise ForbiddenError(
+                "Demo authentication is disabled in production or by configuration.",
+                code="demo_auth_disabled",
+            )
+
+        now_mono = time.monotonic()
+        bucket = _DEMO_RATE_BUCKETS[client_key]
+        bucket[:] = [ts for ts in bucket if now_mono - ts < _RATE_WINDOW_SECONDS]
+        if len(bucket) >= _RATE_LIMIT_MAX:
+            raise ValidationFailedError(
+                "Too many demo session requests. Please wait a minute and try again.",
+                code="rate_limited",
+            )
+        bucket.append(now_mono)
+
+        visitor_email = _normalize_email(email)
+        digest = hashlib.sha256(visitor_email.encode("utf-8")).hexdigest()[:16]
+        guest_email = f"demo+guest.{digest}@mind.local"
+
+        user = self._repo.get_user_by_email(guest_email)
+        if user is None:
+            display_name = visitor_email.split("@", 1)[0][:60] or "Demo Visitor"
+            user = self._repo.create_user(
+                email=guest_email,
+                name=f"{display_name} (Demo)",
+                password_hash="",
+            )
+            user.preferences = {
+                "role": "demo",
+                "is_demo": True,
+                "visitor_email": visitor_email,
+            }
+            self._session.flush()
+
+        workspace = ensure_demo_workspace_seeded(self._session, user)
+        raw_token, _ = self._auth._issue_session(user.id, remember=False)
+        # Bound guest demo session lifetime explicitly.
+        guest_expiry = datetime.now(UTC) + timedelta(hours=_GUEST_DEMO_HOURS)
+        self._session.commit()
+        return (
+            AuthResult(
+                user=user,
+                raw_token=raw_token,
+                expires_at=guest_expiry,
+                is_demo=True,
+                provider=self.provider_name,
+            ),
+            workspace,
         )
 
     def authenticate_credentials(

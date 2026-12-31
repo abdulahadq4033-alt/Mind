@@ -81,9 +81,9 @@ export function ProfileMenu({ className }: { className?: string }) {
             fontSize: "10px",
             letterSpacing: "0.08em",
           }}
-          title="Signed in with development-only Demo Auth Provider"
+          title="Your changes are isolated from production accounts."
         >
-          DEMO MODE
+          DEMO WORKSPACE
         </span>
       )}
       <button

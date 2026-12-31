@@ -64,6 +64,7 @@ function mapApiError(cause: unknown, fallbackMessage: string): AuthError {
 }
 
 export const DemoAuthProvider: AuthProviderAdapter & {
+  enterDemoWorkspace(email: string): Promise<User>;
   signInWithGoogle(): Promise<User>;
   requestPasswordReset(_email: string): Promise<void>;
 } = {
@@ -107,6 +108,23 @@ export const DemoAuthProvider: AuthProviderAdapter & {
       return toUser(user);
     } catch (cause) {
       throw mapApiError(cause, "Demo sign-in failed.");
+    }
+  },
+
+  async enterDemoWorkspace(email: string): Promise<User> {
+    try {
+      const res = await apiRequest<{
+        success: boolean;
+        session_type: string;
+        user: BackendUserResponse;
+      }>("/api/v1/auth/demo/session", {
+        method: "POST",
+        body: { email },
+        skipAuthRedirect: true,
+      });
+      return toUser(res.user);
+    } catch (cause) {
+      throw mapApiError(cause, "Could not start demo workspace session.");
     }
   },
 

@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUpRight, CloseIcon } from "@/components/icons";
-
-const STORAGE_KEY = "mind.preview.requests";
+import { useRouter } from "next/navigation";
+import { ArrowUpRight, CloseIcon } from "@/components/icons";
+import { useAuth } from "@/lib/auth-context";
 
 export function AccessDialog({
   open,
@@ -12,11 +12,13 @@ export function AccessDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const router = useRouter();
+  const { enterDemoWorkspace } = useAuth();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -25,7 +27,7 @@ export function AccessDialog({
     if (open && !dialog.open) {
       setEmail("");
       setError("");
-      setSuccess(false);
+      setBusy(false);
       dialog.showModal();
       document.documentElement.classList.add("dialog-open");
       window.setTimeout(() => emailRef.current?.focus(), 60);
@@ -50,10 +52,13 @@ export function AccessDialog({
     };
   }, [onOpenChange]);
 
-  const close = () => dialogRef.current?.close();
+  const close = () => {
+    if (!busy) dialogRef.current?.close();
+  };
 
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busy) return;
     const value = email.trim();
     const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
@@ -62,18 +67,19 @@ export function AccessDialog({
       return;
     }
 
+    setBusy(true);
+    setError("");
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      const requests = Array.isArray(parsed) ? parsed : [];
-      if (!requests.some((item) => item?.email === value)) {
-        requests.push({ email: value, at: new Date().toISOString() });
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
-      }
-      setError("");
-      setSuccess(true);
-    } catch {
-      setError("This browser blocked local storage. Nothing was saved.");
+      await enterDemoWorkspace(value);
+      dialogRef.current?.close();
+      router.push("/app");
+    } catch (cause) {
+      setError(
+        cause instanceof Error && cause.message
+          ? cause.message
+          : "Could not start demo workspace. Ensure the Mind backend is running.",
+      );
+      setBusy(false);
     }
   };
 
@@ -88,80 +94,56 @@ export function AccessDialog({
     >
       <div className="access-panel">
         <div className="access-top">
-          <span className="mono-label">PRIVATE PREVIEW / 2026</span>
+          <span className="mono-label">LIVE DEMONSTRATION / 2026</span>
           <button
             type="button"
             className="icon-button"
             onClick={close}
+            disabled={busy}
             aria-label="Close access dialog"
           >
             <CloseIcon />
           </button>
         </div>
 
-        {success ? (
-          <div className="access-success" role="status">
-            <div className="success-mark" aria-hidden="true">
-              {Array.from({ length: 25 }).map((_, index) => (
-                <span key={index} className={index % 3 === 0 ? "is-empty" : ""} />
-              ))}
-            </div>
-            <p className="eyebrow">REQUEST SAVED</p>
-            <h2 id="access-title">A clearer system starts here.</h2>
-            <p className="access-copy">
-              Your request is stored on this device. No email was sent.
-            </p>
-            <div className="access-actions">
-              <a className="button button-light" href="#workspace" onClick={close}>
-                Explore the workspace
-                <ArrowDown />
-              </a>
-              <button type="button" className="text-button" onClick={close}>
-                Close
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <p className="eyebrow">EARLY ACCESS</p>
-            <h2 id="access-title">Start with a plan.</h2>
-            <p className="access-copy">
-              Mind is in private preview. Leave your email to request access.
-            </p>
+        <p className="eyebrow">DEMO WORKSPACE</p>
+        <h2 id="access-title">Explore Mind in a private demo workspace.</h2>
+        <p className="access-copy">
+          Enter your email to access an interactive demonstration of Mind. No account creation required.
+        </p>
 
-            <form className="access-form" onSubmit={submit} noValidate>
-              <label htmlFor="access-email">Work email</label>
-              <input
-                ref={emailRef}
-                id="access-email"
-                type="email"
-                inputMode="email"
-                autoComplete="email"
-                placeholder="you@company.com"
-                value={email}
-                onChange={(event) => {
-                  setEmail(event.target.value);
-                  if (error) setError("");
-                }}
-                aria-invalid={error ? true : undefined}
-                aria-describedby={error ? "access-error" : "access-note"}
-              />
-              {error && (
-                <p id="access-error" className="form-error" role="alert">
-                  {error}
-                </p>
-              )}
-              <button type="submit" className="button button-light">
-                Request access
-                <ArrowUpRight />
-              </button>
-            </form>
-
-            <p id="access-note" className="access-note">
-              Preview form only. Your request stays in this browser.
+        <form className="access-form" onSubmit={submit} noValidate>
+          <label htmlFor="access-email">Email</label>
+          <input
+            ref={emailRef}
+            id="access-email"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            placeholder="you@company.com"
+            value={email}
+            disabled={busy}
+            onChange={(event) => {
+              setEmail(event.target.value);
+              if (error) setError("");
+            }}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "access-error" : "access-note"}
+          />
+          {error && (
+            <p id="access-error" className="form-error" role="alert">
+              {error}
             </p>
-          </>
-        )}
+          )}
+          <button type="submit" className="button button-light" disabled={busy}>
+            {busy ? "Entering demo workspace…" : "Enter demo workspace"}
+            <ArrowUpRight />
+          </button>
+        </form>
+
+        <p id="access-note" className="access-note">
+          Isolated demo session with sample projects. Changes do not affect production accounts.
+        </p>
 
         <div className="access-foot">
           <span>MIND / SYSTEM PLANNING</span>

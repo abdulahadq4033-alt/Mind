@@ -42,7 +42,20 @@ export interface HealthStatus {
 }
 
 export function getApiBaseUrl(): string {
-  return getFrontendEnv().apiUrl;
+  const configured = getFrontendEnv().apiUrl;
+  if (typeof window !== "undefined") {
+    try {
+      const target = new URL(configured);
+      const isLocalBackend =
+        target.hostname === "127.0.0.1" || target.hostname === "localhost";
+      if (isLocalBackend) {
+        return "";
+      }
+    } catch {
+      /* Fall back to configured URL. */
+    }
+  }
+  return configured;
 }
 
 type UnauthorizedHandler = () => void;
