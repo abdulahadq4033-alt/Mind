@@ -15,3 +15,7 @@ __pycache__/
 # Tooling artifacts
 .playwright-mcp/
 .serena/
+
+# ML/DL local model binaries and dataset caches
+backend/.mind_models/
+backend/.mind_datasets/

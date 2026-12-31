@@ -9,8 +9,12 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from mind.api.deps import DbSession, require_owned_workspace
+from mind.intelligence.arch_dataset import ArchitectureDatasetExporter
 from mind.intelligence.architecture_analysis import CodeArchitectureAnalyzer
+from mind.intelligence.datasets import DatasetRegistryService
+from mind.intelligence.defect_prediction import PromiseDefectPredictor
 from mind.intelligence.indexing import RepositoryIndexer
+from mind.intelligence.model_registry import ModelRegistryService
 from mind.intelligence.predictive_ml import PredictiveMLService
 from mind.intelligence.retrieval import SemanticRetrievalService
 
@@ -34,6 +38,12 @@ class TelemetryRequest(BaseModel):
     entity_key: str = Field(min_length=1, max_length=200)
     features: dict[str, Any] = Field(default_factory=dict)
     outcome_label: str | None = Field(default=None, max_length=64)
+
+
+class PredictRiskRequest(BaseModel):
+    """Request payload to predict module defect probability using PROMISE model."""
+
+    features: dict[str, Any] = Field(default_factory=dict)
 
 
 @router.get("/status")
@@ -138,3 +148,75 @@ def record_telemetry(
         "entity_key": row.entity_key,
         "outcome_label": row.outcome_label,
     }
+
+
+@router.get("/datasets")
+def list_datasets(session: DbSession) -> dict[str, Any]:
+    """List registered ML/DL datasets with provenance, license, and processing status."""
+    rows = DatasetRegistryService(session).ensure_catalog_seeded()
+    return {
+        "items": [
+            {
+                "slug": r.slug,
+                "name": r.name,
+                "category": r.category,
+                "source_url": r.source_url,
+                "license_spdx": r.license_spdx,
+                "version": r.version,
+                "download_status": r.download_status,
+                "processing_status": r.processing_status,
+                "record_count": r.record_count,
+                "metadata": r.metadata_payload,
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.get("/models")
+def list_models(session: DbSession) -> dict[str, Any]:
+    """List registered ML models, metrics, and feature schemas."""
+    rows = ModelRegistryService(session).list_models()
+    return {
+        "items": [
+            {
+                "id": str(r.id),
+                "name": r.name,
+                "version": r.version,
+                "task_type": r.task_type,
+                "framework": r.framework,
+                "dataset_slug": r.dataset_slug,
+                "feature_schema": r.feature_schema,
+                "metrics": r.metrics,
+                "status": r.status,
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.post("/train-promise")
+def train_promise_models(session: DbSession) -> dict[str, Any]:
+    """Selectively fetch PROMISE defect data, train XGBoost & Random Forest, and register metrics."""
+    return PromiseDefectPredictor(session).fetch_and_train()
+
+
+@router.post("/predict-risk")
+def predict_module_risk(
+    payload: PredictRiskRequest,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Predict defect probability if feature schema is compatible; never fabricates metrics."""
+    return PromiseDefectPredictor(session).predict_module_risk(features=payload.features)
+
+
+@router.post("/export-graph-dataset")
+def export_graph_dataset(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Export structured architecture graph records for future GNN research."""
+    return ArchitectureDatasetExporter(session).export_project_graph(
+        workspace_id=workspace_id, project_id=project_id
+    )

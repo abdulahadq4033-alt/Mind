@@ -16,7 +16,9 @@ import { formatRelative } from "@/lib/format";
 import {
   intelligenceService,
   type ArchitectureFindingItem,
+  type DatasetSummaryItem,
   type IntelligenceStatus,
+  type MLModelSummaryItem,
   type SemanticSearchHit,
 } from "@/lib/intelligence-service";
 import {
@@ -540,18 +542,27 @@ function NodeInspector({
 function ProjectIntelligencePanel({ projectId }: { projectId: string }) {
   const { user } = useAuth();
   const [status, setStatus] = useState<IntelligenceStatus | null>(null);
+  const [datasets, setDatasets] = useState<DatasetSummaryItem[]>([]);
+  const [models, setModels] = useState<MLModelSummaryItem[]>([]);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SemanticSearchHit[]>([]);
   const [findings, setFindings] = useState<ArchitectureFindingItem[]>([]);
+  const [trainNote, setTrainNote] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!user?.id) return;
     let active = true;
-    intelligenceService
-      .getStatus(user.id, projectId)
-      .then((res) => {
-        if (active) setStatus(res);
+    Promise.all([
+      intelligenceService.getStatus(user.id, projectId),
+      intelligenceService.listDatasets(user.id, projectId),
+      intelligenceService.listModels(user.id, projectId),
+    ])
+      .then(([st, ds, md]) => {
+        if (!active) return;
+        setStatus(st);
+        setDatasets(ds);
+        setModels(md);
       })
       .catch(() => {
         if (active) setStatus(null);
@@ -587,6 +598,26 @@ function ProjectIntelligencePanel({ projectId }: { projectId: string }) {
     }
   };
 
+  const handleTrainPromise = async () => {
+    if (!user?.id) return;
+    setBusy(true);
+    setTrainNote("");
+    try {
+      const res = await intelligenceService.trainPromiseModels(user.id, projectId);
+      if (res.trained) {
+        setTrainNote(`PROMISE XGBoost trained (F1: ${String(res.xgboost_metrics?.f1 ?? "n/a")})`);
+        const md = await intelligenceService.listModels(user.id, projectId);
+        setModels(md);
+      } else {
+        setTrainNote(res.message || "Dataset unavailable.");
+      }
+    } catch {
+      setTrainNote("Training failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="mws-insp-section" style={{ width: "100%", textAlign: "left", marginTop: 12 }}>
       <div className="mws-insp-section-head">
@@ -595,9 +626,9 @@ function ProjectIntelligencePanel({ projectId }: { projectId: string }) {
       {status ? (
         <div style={{ fontSize: 11.5, opacity: 0.85, display: "flex", flexDirection: "column", gap: 4 }}>
           <span>Indexed files: <strong>{status.indexed_file_count}</strong> ({status.chunk_count} chunks)</span>
-          <span>Languages: {status.languages.length ? status.languages.join(", ") : "None indexed"}</span>
+          <span>Datasets registered: <strong>{datasets.length}</strong> · Models: <strong>{models.length}</strong></span>
           <span>
-            Risk ML: {status.risk_prediction.available ? status.risk_prediction.status : "Unavailable (needs labeled telemetry)"}
+            Risk ML: {models.length > 0 ? `${models[0].name} v${models[0].version}` : status.risk_prediction.available ? status.risk_prediction.status : "Unavailable (needs PROMISE or labeled telemetry)"}
           </span>
         </div>
       ) : (
@@ -617,6 +648,10 @@ function ProjectIntelligencePanel({ projectId }: { projectId: string }) {
       <button type="button" className="mws-insp-add" style={{ marginTop: 6 }} disabled={busy} onClick={handleAnalyze}>
         Run architecture analysis
       </button>
+      <button type="button" className="mws-insp-add" style={{ marginTop: 6 }} disabled={busy} onClick={handleTrainPromise}>
+        Train PROMISE Defect Model
+      </button>
+      {trainNote && <p style={{ fontSize: 11, marginTop: 6, opacity: 0.85 }}>{trainNote}</p>}
       {hits.map((h) => (
         <div key={h.chunk_id} style={{ fontSize: 11, marginTop: 6, opacity: 0.85 }}>
           <strong>{h.file_path}</strong>:{h.start_line}-{h.end_line} ({h.score})

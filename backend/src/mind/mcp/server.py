@@ -42,7 +42,9 @@ from mind.services.actions import ActionService
 from mind.services.context_registry import ContextRegistryService
 from mind.services.graph import GraphReadService
 from mind.intelligence.architecture_analysis import CodeArchitectureAnalyzer
+from mind.intelligence.datasets import DatasetRegistryService
 from mind.intelligence.indexing import RepositoryIndexer
+from mind.intelligence.model_registry import ModelRegistryService
 from mind.intelligence.predictive_ml import PredictiveMLService
 from mind.intelligence.retrieval import SemanticRetrievalService
 from mind.services.proposals import ProposalService
@@ -827,6 +829,8 @@ def create_mcp_server(
                 risk = PredictiveMLService(session).get_risk_assessment(
                     workspace_id=ws_id, project_id=pid
                 )
+                datasets = DatasetRegistryService(session).ensure_catalog_seeded()
+                models = ModelRegistryService(session).list_models()
                 return _ok(
                     {
                         "indexing": idx,
@@ -836,6 +840,11 @@ def create_mcp_server(
                             "available": risk["available"],
                             "status": risk["status"],
                         },
+                        "registered_datasets_count": len(datasets),
+                        "registered_models": [
+                            {"name": m.name, "version": m.version, "metrics": m.metrics}
+                            for m in models[:5]
+                        ],
                     },
                     project.current_revision,
                 )

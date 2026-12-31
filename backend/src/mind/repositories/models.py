@@ -800,3 +800,54 @@ class DevelopmentTelemetry(Base):
         nullable=False,
         server_default=func.now(),
     )
+
+
+class DatasetRecord(Base):
+    """Dataset metadata registry tracking provenance, licensing, and processing status."""
+
+    __tablename__ = "dataset_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    license_spdx: Mapped[str] = mapped_column(String(120), nullable=False)
+    version: Mapped[str] = mapped_column(String(64), nullable=False, default="1.0")
+    download_status: Mapped[str] = mapped_column(String(32), nullable=False, default="cataloged")
+    processing_status: Mapped[str] = mapped_column(String(32), nullable=False, default="not_started")
+    record_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    metadata_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class MLModelRecord(Base):
+    """Model registry tracking trained ML/DL artifacts, metrics, and compatibility."""
+
+    __tablename__ = "ml_model_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    version: Mapped[str] = mapped_column(String(64), nullable=False)
+    task_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    framework: Mapped[str] = mapped_column(String(64), nullable=False)
+    dataset_slug: Mapped[str] = mapped_column(String(120), nullable=False)
+    artifact_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feature_schema: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )

@@ -26,6 +26,7 @@ import { useAuth } from "@/lib/auth-context";
 import { PlanningServiceError, planningService } from "@/lib/planning-service";
 import { openSourceService } from "@/lib/opensource-service";
 import { graphService } from "@/lib/graph-service";
+import { intelligenceService } from "@/lib/intelligence-service";
 import { projectService } from "@/lib/project-service";
 import { SelectionProvider } from "@/lib/selection-context";
 import { deriveSchema } from "@/lib/schema";
@@ -1433,6 +1434,30 @@ function Workspace({ projectId }: { projectId: string }) {
             text: res.answer,
             contextLabel: activeContextLabel,
           },
+        ]);
+        setPlanPrompt("");
+        return;
+      }
+
+      if (/\b(defect|risk|ml model|dataset|datasets|semantic search|code search)\b/i.test(prompt)) {
+        const [st, models, datasets, codeRes] = await Promise.all([
+          intelligenceService.getStatus(userId, project.id),
+          intelligenceService.listModels(userId, project.id),
+          intelligenceService.listDatasets(userId, project.id),
+          intelligenceService.searchCode(userId, project.id, prompt).catch(() => ({ results: [] })),
+        ]);
+        const modelLine =
+          models.length > 0
+            ? `Trained ML models: ${models.map((m) => `${m.name} v${m.version} (F1=${String(m.metrics?.f1 ?? "n/a")})`).join(", ")}.`
+            : "Predictive defect risk model is not yet trained (no fabricated scores returned).";
+        const codeLine =
+          codeRes.results.length > 0
+            ? ` Top code matches: ${codeRes.results.slice(0, 3).map((r) => `${r.file_path}:${r.start_line}`).join(", ")}.`
+            : "";
+        const answer = `[Observation / ML Status] Indexed files: ${st.indexed_file_count} (${st.chunk_count} chunks). Registered datasets: ${datasets.length}. ${modelLine}${codeLine}`;
+        setChatMessages((prev) => [
+          ...prev,
+          { id: makeId("msg"), role: "assistant", text: answer, contextLabel: activeContextLabel },
         ]);
         setPlanPrompt("");
         return;
