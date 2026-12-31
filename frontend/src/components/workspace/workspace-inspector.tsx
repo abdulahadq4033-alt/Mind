@@ -14,6 +14,12 @@ import {
 } from "@/lib/context-registry-service";
 import { formatRelative } from "@/lib/format";
 import {
+  intelligenceService,
+  type ArchitectureFindingItem,
+  type IntelligenceStatus,
+  type SemanticSearchHit,
+} from "@/lib/intelligence-service";
+import {
   NODE_META,
   NODE_TYPES,
 } from "@/components/workspace/workspace-meta";
@@ -129,6 +135,7 @@ export function WorkspaceInspector({
               connections
             </span>
           </div>
+          <ProjectIntelligencePanel projectId={project.id} />
         </div>
       )}
 
@@ -527,6 +534,100 @@ function NodeInspector({
         </button>
       </div>
     </div>
+  );
+}
+
+function ProjectIntelligencePanel({ projectId }: { projectId: string }) {
+  const { user } = useAuth();
+  const [status, setStatus] = useState<IntelligenceStatus | null>(null);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<SemanticSearchHit[]>([]);
+  const [findings, setFindings] = useState<ArchitectureFindingItem[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    intelligenceService
+      .getStatus(user.id, projectId)
+      .then((res) => {
+        if (active) setStatus(res);
+      })
+      .catch(() => {
+        if (active) setStatus(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, projectId]);
+
+  const handleSearch = async () => {
+    if (!user?.id || !query.trim()) return;
+    setBusy(true);
+    try {
+      const res = await intelligenceService.searchCode(user.id, projectId, query.trim());
+      setHits(res.results);
+    } catch {
+      setHits([]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAnalyze = async () => {
+    if (!user?.id) return;
+    setBusy(true);
+    try {
+      const res = await intelligenceService.analyzeArchitecture(user.id, projectId);
+      setFindings(res.findings);
+    } catch {
+      setFindings([]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="mws-insp-section" style={{ width: "100%", textAlign: "left", marginTop: 12 }}>
+      <div className="mws-insp-section-head">
+        <span className="mono-label">PROJECT INTELLIGENCE</span>
+      </div>
+      {status ? (
+        <div style={{ fontSize: 11.5, opacity: 0.85, display: "flex", flexDirection: "column", gap: 4 }}>
+          <span>Indexed files: <strong>{status.indexed_file_count}</strong> ({status.chunk_count} chunks)</span>
+          <span>Languages: {status.languages.length ? status.languages.join(", ") : "None indexed"}</span>
+          <span>
+            Risk ML: {status.risk_prediction.available ? status.risk_prediction.status : "Unavailable (needs labeled telemetry)"}
+          </span>
+        </div>
+      ) : (
+        <p className="mws-conn-empty">Intelligence status unavailable.</p>
+      )}
+      <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+        <input
+          className="mws-input"
+          placeholder="Semantic code search…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <button type="button" className="mws-insp-add" disabled={busy || !query.trim()} onClick={handleSearch}>
+          Search
+        </button>
+      </div>
+      <button type="button" className="mws-insp-add" style={{ marginTop: 6 }} disabled={busy} onClick={handleAnalyze}>
+        Run architecture analysis
+      </button>
+      {hits.map((h) => (
+        <div key={h.chunk_id} style={{ fontSize: 11, marginTop: 6, opacity: 0.85 }}>
+          <strong>{h.file_path}</strong>:{h.start_line}-{h.end_line} ({h.score})
+        </div>
+      ))}
+      {findings.map((f, idx) => (
+        <div key={idx} style={{ fontSize: 11, marginTop: 6, opacity: 0.85 }}>
+          [{f.severity}] {f.component}: {f.description}
+        </div>
+      ))}
+    </section>
   );
 }
 

@@ -98,6 +98,7 @@ def test_mcp_tool_surface_and_cross_agent_workflow(pg_factory: sessionmaker[Sess
         "list_node_tools",
         "check_tool_requirements",
         "request_context_update",
+        "get_intelligence_summary",
     }
 
     prompts = asyncio.run(mcp.list_prompts())

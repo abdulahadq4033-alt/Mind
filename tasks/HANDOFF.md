@@ -1,12 +1,12 @@
 # Handoff
 
-Last updated: 2026-12-31, completed Context Engine, 3D Flow Graph, MCP Integration, and MERN Demo (P0–P2)
+Last updated: 2026-12-31, completed Demo Access/Auth Fix and Project Intelligence Engine (PIE M0–M8)
 
 | Field | Value |
 |---|---|
-| Active phase | Context Engine, 3D Workspace & MCP Integration (P0–P2) |
-| Active task | Ready for human review, commit, and push |
-| Last completed task | Typed Context Registry (`0006`–`0007`), 12-tool MCP server + Antigravity config, Project-Aware Classifier/Research Engine, 3D Flow Graph + Live Inspector, Login Alignment, Acceptance Tests (A–G), and MERN Task Manager |
+| Active phase | Project Intelligence Engine (PIE M0–M8) |
+| Active task | Verification, commit, and push |
+| Last completed task | Guest demo session (`POST /api/v1/auth/demo/session`), seeded demo workspace, same-origin proxy, Tree-sitter AST, incremental indexer, semantic retrieval + CrossEncoder reranker, NetworkX findings, XGBoost baseline, MCP `get_intelligence_summary`, and frontend Intelligence Panel |
 | Current branch | `feat/frontend-backend-integration` |
 | Latest commit | See `git log -1` on `feat/frontend-backend-integration` |
 

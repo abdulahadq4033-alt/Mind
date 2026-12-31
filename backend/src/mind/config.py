@@ -46,6 +46,18 @@ class Settings(BaseSettings):
 
     cors_origins: str = Field(default="http://localhost:3000,http://127.0.0.1:3000")
 
+    # Project Intelligence Engine (PIE) configuration
+    mind_intelligence_enabled: bool = Field(default=True)
+    mind_embedding_model: str = Field(default="sentence-transformers/all-MiniLM-L6-v2")
+    mind_reranker_enabled: bool = Field(default=True)
+    mind_reranker_model: str = Field(default="cross-encoder/ms-marco-MiniLM-L6-v2")
+    mind_risk_prediction_enabled: bool = Field(default=False)
+    mind_inference_device: str = Field(default="auto")
+    mind_model_cache_dir: str | None = Field(default=None)
+    mind_indexing_batch_size: int = Field(default=16)
+    mind_retrieval_top_k: int = Field(default=30)
+    mind_rerank_top_k: int = Field(default=10)
+
     @model_validator(mode="after")
     def _validate_startup_config(self) -> "Settings":
         if not self.database_url.strip():

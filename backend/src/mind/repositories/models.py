@@ -695,3 +695,108 @@ class ResearchCache(Base):
         nullable=False,
         server_default=func.now(),
     )
+
+
+class IndexedFile(Base):
+    """Tracks indexed source files per project for incremental re-indexing."""
+
+    __tablename__ = "indexed_files"
+    __table_args__ = (
+        UniqueConstraint("project_id", "file_path", name="uq_indexed_files_project_path"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    file_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    language: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    imports: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    symbols: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    line_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class CodeChunk(Base):
+    """Structurally chunked code unit with embedding vector and line range."""
+
+    __tablename__ = "code_chunks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    indexed_file_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("indexed_files.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    file_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    language: Mapped[str] = mapped_column(String(64), nullable=False)
+    symbol_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    symbol_kind: Mapped[str] = mapped_column(String(64), nullable=False, default="module")
+    start_line: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    end_line: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(JSONB, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class ArchitectureFinding(Base):
+    """Deterministic or structural architecture analysis finding with evidence."""
+
+    __tablename__ = "architecture_findings"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    component: Mapped[str] = mapped_column(String(300), nullable=False)
+    finding_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    severity: Mapped[str] = mapped_column(String(32), nullable=False, default="info")
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    detection_method: Mapped[str] = mapped_column(String(64), nullable=False, default="deterministic")
+    certainty: Mapped[str] = mapped_column(String(32), nullable=False, default="heuristic")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class DevelopmentTelemetry(Base):
+    """Opt-in development telemetry for future predictive ML training."""
+
+    __tablename__ = "development_telemetry"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    entity_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    features: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    outcome_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )

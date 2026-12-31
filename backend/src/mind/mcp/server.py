@@ -41,6 +41,10 @@ from mind.repositories.projects import ProjectRepository
 from mind.services.actions import ActionService
 from mind.services.context_registry import ContextRegistryService
 from mind.services.graph import GraphReadService
+from mind.intelligence.architecture_analysis import CodeArchitectureAnalyzer
+from mind.intelligence.indexing import RepositoryIndexer
+from mind.intelligence.predictive_ml import PredictiveMLService
+from mind.intelligence.retrieval import SemanticRetrievalService
 from mind.services.proposals import ProposalService
 from mind.services.reports import ReportService
 
@@ -679,6 +683,14 @@ def create_mcp_server(
                     attachment_types=req.attachment_types,
                     for_agent=True,
                 )
+                code_hits = SemanticRetrievalService(session).search(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    query=req.query,
+                    top_k=5,
+                    use_reranker=False,
+                )
+                data["code_results"] = code_hits.get("results", [])
                 rev = int(data.pop("revision"))
                 return _ok(data, rev)
         except ValidationError as exc:
@@ -796,6 +808,39 @@ def create_mcp_server(
                 return _ok(data, rev)
         except ValidationError as exc:
             return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_intelligence_summary(project_id: str) -> CallToolResult:
+        """Retrieve Project Intelligence Engine status, architecture findings, and ML availability."""
+        try:
+            pid = uuid.UUID(project_id)
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=pid, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(pid)
+                assert project is not None
+                idx = RepositoryIndexer(session).get_status(workspace_id=ws_id, project_id=pid)
+                arch = CodeArchitectureAnalyzer(session).analyze(workspace_id=ws_id, project_id=pid)
+                risk = PredictiveMLService(session).get_risk_assessment(
+                    workspace_id=ws_id, project_id=pid
+                )
+                return _ok(
+                    {
+                        "indexing": idx,
+                        "architecture_findings": arch["findings"],
+                        "cycles": arch["cycles"],
+                        "risk_prediction": {
+                            "available": risk["available"],
+                            "status": risk["status"],
+                        },
+                    },
+                    project.current_revision,
+                )
+        except ValueError:
+            return _err("VALIDATION_ERROR", "Invalid project_id UUID.")
         except MindError as exc:
             return _map_mind_error(exc)
 
