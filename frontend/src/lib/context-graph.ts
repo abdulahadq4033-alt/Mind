@@ -335,8 +335,12 @@ export function slugifyGraph(value: string, fallback = "item"): string {
   return slug || fallback;
 }
 
+function safeStr(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 function shortText(value: string, max: number): string {
-  const clean = value.replace(/\s+/g, " ").trim();
+  const clean = safeStr(value).replace(/\s+/g, " ");
   if (clean.length <= max) return clean;
   return `${clean.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
 }
@@ -482,7 +486,7 @@ export function buildProjectContextGraph(
     };
     nodes.push(node);
     nodeMap.set(node.id, node);
-    const key = node.name.trim().toLowerCase();
+    const key = safeStr(node.name).toLowerCase();
     if (key && !nameKeys.has(key)) nameKeys.set(key, node.id);
     return node;
   };
@@ -626,7 +630,7 @@ export function buildProjectContextGraph(
         type: GraphNodeType,
         metadata: Record<string, string> = {},
       ) => {
-        const clean = name.trim();
+        const clean = safeStr(name);
         if (!clean) return;
         const key = clean.toLowerCase();
         if (nameKeys.has(key)) return;
@@ -668,7 +672,7 @@ export function buildProjectContextGraph(
       }
 
       for (const fact of (workspace.initialData?.facts ?? []).slice(0, 3)) {
-        if (!fact.key.trim() || !fact.value.trim()) continue;
+        if (!safeStr(fact?.key) || !safeStr(fact?.value)) continue;
         addWorkspaceNode(
           fact.key,
           "Fact",
@@ -686,7 +690,7 @@ export function buildProjectContextGraph(
     (item): item is CanvasNode => item.kind === "node",
   );
   const docs = (project.plan?.docs ?? []).filter(
-    (doc) => doc.body.trim().length > 0,
+    (doc) => safeStr(doc?.body).length > 0,
   );
   const legacy = workspaces.length === 0;
 
@@ -1101,7 +1105,7 @@ export function buildProjectContextGraph(
     status: ContextStatus,
     source: string,
   ) => {
-    const clean = name.trim();
+    const clean = safeStr(name);
     if (!clean) return;
     const slug = slugifyGraph(clean);
     if (tableSeen.has(slug)) return;

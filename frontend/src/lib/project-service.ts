@@ -102,6 +102,44 @@ function normalizePlan(rawPlan: unknown): ProjectPlan {
   };
 }
 
+function normalizeItems(rawItems: unknown): Project["items"] {
+  if (!Array.isArray(rawItems)) return [];
+  return rawItems.map((entry, idx) => {
+    if (!entry || typeof entry !== "object") return entry;
+    const item = entry as Record<string, unknown>;
+    if (item.kind === "node") {
+      return {
+        ...item,
+        id: typeof item.id === "string" && item.id ? item.id : `node-${idx + 1}`,
+        name:
+          (typeof item.name === "string" && item.name.trim()) ||
+          (typeof item.title === "string" && item.title.trim()) ||
+          `Component ${idx + 1}`,
+        description:
+          (typeof item.description === "string" ? item.description : "") ||
+          (typeof item.summary === "string" ? item.summary : ""),
+        properties: Array.isArray(item.properties) ? item.properties : [],
+        config: Array.isArray(item.config) ? item.config : [],
+      };
+    }
+    return item;
+  }) as Project["items"];
+}
+
+function normalizeEdges(rawEdges: unknown): Project["edges"] {
+  if (!Array.isArray(rawEdges)) return [];
+  return rawEdges
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+    .map((edge, idx) => ({
+      ...edge,
+      id: typeof edge.id === "string" && edge.id ? edge.id : `edge-${idx + 1}`,
+      from: String(edge.from ?? edge.source ?? ""),
+      to: String(edge.to ?? edge.target ?? ""),
+      label: typeof edge.label === "string" ? edge.label : "depends_on",
+    }))
+    .filter((edge) => edge.from && edge.to && edge.from !== edge.to) as Project["edges"];
+}
+
 function toFrontendProject(raw: BackendProject): Project {
   const state = (raw.workspace_state ?? {}) as Partial<Project>;
   const plan = normalizePlan(state.plan);
@@ -117,8 +155,8 @@ function toFrontendProject(raw: BackendProject): Project {
     createdAt: raw.created_at ?? now,
     updatedAt: raw.updated_at ?? now,
     lastAccessedAt: raw.last_accessed_at ?? undefined,
-    items: Array.isArray(state.items) ? state.items : [],
-    edges: Array.isArray(state.edges) ? state.edges : [],
+    items: normalizeItems(state.items),
+    edges: normalizeEdges(state.edges),
     plan,
     viewport: state.viewport,
     schema,

@@ -24,6 +24,8 @@ import { ProfileMenu } from "@/components/profile-menu";
 import { PixelMark, cx, EASE_OUT } from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
 import { PlanningServiceError, planningService } from "@/lib/planning-service";
+import { openSourceService } from "@/lib/opensource-service";
+import { graphService } from "@/lib/graph-service";
 import { projectService } from "@/lib/project-service";
 import { SelectionProvider } from "@/lib/selection-context";
 import { deriveSchema } from "@/lib/schema";
@@ -49,15 +51,18 @@ import { GraphErrorBoundary } from "@/components/workspace/pcg-boundary";
 import { WorkspaceCanvas } from "@/components/workspace/workspace-canvas";
 import {
   applyGraphProposalToProject,
+  buildProjectContextGraph,
   type GraphChangeProposal,
 } from "@/lib/context-graph";
 import {
   applyIntegrationToProject,
   revertIntegrationFromProject,
 } from "@/lib/opensource/apply";
+import { projectProfileFromProject } from "@/lib/opensource/compatibility";
 import type {
   IntegrationProposal,
   RepoAnalysis,
+  RepoGraphNode,
 } from "@/lib/opensource/types";
 import {
   applyDesignIntegrationToProject,
@@ -251,6 +256,42 @@ function Workspace({ projectId }: { projectId: string }) {
     tone: "info" | "error";
     text: string;
   } | null>(null);
+  const [oseContext, setOseContext] = useState<{
+    analysis: RepoAnalysis;
+    selectedNode: RepoGraphNode | null;
+  } | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<
+    Array<{
+      id: string;
+      role: "user" | "assistant";
+      text: string;
+      contextLabel?: string;
+    }>
+  >([]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !project?.id) return;
+    try {
+      const raw = window.sessionStorage.getItem(`mind.chat.${project.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setChatMessages(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setChatMessages([]);
+    }
+  }, [project?.id]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !project?.id) return;
+    try {
+      window.sessionStorage.setItem(
+        `mind.chat.${project.id}`,
+        JSON.stringify(chatMessages.slice(-40)),
+      );
+    } catch {
+      /* Ignore storage quota errors. */
+    }
+  }, [project?.id, chatMessages]);
 
   const syncHistory = useCallback(() => {
     setHistoryState({
@@ -1344,21 +1385,97 @@ function Workspace({ projectId }: { projectId: string }) {
     document.title = `${patch.name} — Mind`;
   };
 
-  const askMind = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const prompt = planPrompt.trim();
-    if (!prompt || planBusy) return;
-    const proposal = proposalFromProject(project);
-    if (!proposal) {
-      setPlanNotice({
-        tone: "info",
-        text: "This project uses a template layout. Natural-language workspace changes are available for projects created with Mind planning.",
-      });
-      return;
-    }
+  const activeContextLabel = explorerActive && oseContext?.analysis
+    ? `Open Source · ${oseContext.analysis.repository.fullName}${oseContext.selectedNode ? ` · ${oseContext.selectedNode.name}` : ""}`
+    : graphActive
+      ? "Context Graph"
+      : dbActive
+        ? "Database Schema"
+        : designActive
+          ? "Design Importer"
+          : "Workspace";
+
+  const runSharedAssistant = async (rawPrompt: string) => {
+    const prompt = rawPrompt.trim();
+    if (!prompt || planBusy || !project) return;
     setPlanBusy(true);
     setPlanNotice(null);
+    setChatOpen(true);
+    const userMsgId = makeId("msg");
+    const historyPayload = chatMessages.slice(-8).map((m) => ({
+      role: m.role,
+      content: m.text,
+    }));
+    setChatMessages((prev) => [
+      ...prev,
+      { id: userMsgId, role: "user", text: prompt, contextLabel: activeContextLabel },
+    ]);
+
     try {
+      if (explorerActive && oseContext?.analysis) {
+        const res = await openSourceService.ask(
+          oseContext.analysis.id,
+          prompt,
+          projectProfileFromProject(project),
+          oseContext.selectedNode?.id ?? null,
+          {
+            userId,
+            projectId: project.id,
+            analysis: oseContext.analysis,
+            history: historyPayload,
+          },
+        );
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: makeId("msg"),
+            role: "assistant",
+            text: res.answer,
+            contextLabel: activeContextLabel,
+          },
+        ]);
+        setPlanPrompt("");
+        return;
+      }
+
+      const isQuestion =
+        graphActive ||
+        dbActive ||
+        /^(what|how|why|which|where|explain|analyze|analyse|list|show|summarize)\b|\?$/i.test(
+          prompt,
+        );
+
+      if (isQuestion) {
+        const pcg = buildProjectContextGraph(project);
+        const res = await graphService.query(prompt, pcg, {
+          userId,
+          projectId: project.id,
+          history: historyPayload,
+        });
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: makeId("msg"),
+            role: "assistant",
+            text: res.answer,
+            contextLabel: activeContextLabel,
+          },
+        ]);
+        setPlanPrompt("");
+        return;
+      }
+
+      const proposal = proposalFromProject(project);
+      if (!proposal) {
+        const msg =
+          "Natural-language architecture edits require a planned workspace, or ask a question about your graph, schema, or open-source repo.";
+        setChatMessages((prev) => [
+          ...prev,
+          { id: makeId("msg"), role: "assistant", text: msg, contextLabel: activeContextLabel },
+        ]);
+        setPlanNotice({ tone: "info", text: msg });
+        return;
+      }
       const result = await planningService.refinePlan(proposal, prompt);
       const added = result.proposal.workspaces.find(
         (workspace) =>
@@ -1372,18 +1489,29 @@ function Workspace({ projectId }: { projectId: string }) {
       if (added) {
         switchView(added.id);
       }
+      setChatMessages((prev) => [
+        ...prev,
+        { id: makeId("msg"), role: "assistant", text: result.note, contextLabel: activeContextLabel },
+      ]);
       setPlanNotice({ tone: "info", text: result.note });
     } catch (cause) {
-      setPlanNotice({
-        tone: "error",
-        text:
-          cause instanceof PlanningServiceError
-            ? cause.message
-            : "Mind planning is not available right now.",
-      });
+      const errText =
+        cause instanceof PlanningServiceError || cause instanceof Error
+          ? cause.message
+          : "Mind assistant is not available right now.";
+      setChatMessages((prev) => [
+        ...prev,
+        { id: makeId("msg"), role: "assistant", text: `Error: ${errText}`, contextLabel: activeContextLabel },
+      ]);
+      setPlanNotice({ tone: "error", text: errText });
     } finally {
       setPlanBusy(false);
     }
+  };
+
+  const askMind = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await runSharedAssistant(planPrompt);
   };
 
   const closeHint = () => {
@@ -1599,6 +1727,8 @@ function Workspace({ projectId }: { projectId: string }) {
                 onRevertIntegration={revertOpenSourceIntegration}
                 onOpenView={switchView}
                 onToast={setToast}
+                onContextChange={setOseContext}
+                onAskSharedAssistant={(q) => void runSharedAssistant(q)}
               />
             ) : graphActive ? (
               <GraphErrorBoundary
@@ -1847,7 +1977,59 @@ function Workspace({ projectId }: { projectId: string }) {
             </button>
           )}
 
+        </div>
+            )}
+
           <div className="mws-command-wrap">
+            {chatOpen && chatMessages.length > 0 && (
+              <div
+                style={{
+                  maxHeight: 240,
+                  overflowY: "auto",
+                  background: "rgba(12, 14, 18, 0.96)",
+                  border: "1px solid rgba(255,255,255,0.12)",
+                  borderRadius: 10,
+                  padding: "10px 12px",
+                  marginBottom: 8,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+                role="log"
+                aria-label="Shared assistant conversation"
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span className="mono-label" style={{ fontSize: 10 }}>
+                    MIND ASSISTANT · {activeContextLabel.toUpperCase()}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setChatOpen(false)}
+                    aria-label="Collapse assistant history"
+                    style={{ background: "none", border: 0, color: "inherit", cursor: "pointer" }}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+                {chatMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    style={{
+                      fontSize: 12.5,
+                      lineHeight: 1.45,
+                      opacity: msg.role === "user" ? 0.78 : 0.96,
+                      borderLeft: msg.role === "assistant" ? "2px solid rgba(125,211,252,0.5)" : "none",
+                      paddingLeft: msg.role === "assistant" ? 8 : 0,
+                    }}
+                  >
+                    <strong style={{ fontSize: 11, textTransform: "uppercase", marginRight: 6 }}>
+                      {msg.role === "user" ? "You" : "Mind"}:
+                    </strong>
+                    <span>{msg.text}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             {planNotice && (
               <div
                 className={cx(
@@ -1876,14 +2058,26 @@ function Workspace({ projectId }: { projectId: string }) {
                   setPlanPrompt(event.target.value);
                   if (planNotice) setPlanNotice(null);
                 }}
-                placeholder="Ask Mind to refine your architecture..."
-                aria-label="Ask Mind to refine your architecture"
+                placeholder={`Ask Mind (${activeContextLabel})…`}
+                aria-label="Ask Mind assistant"
                 disabled={planBusy}
               />
+              {chatMessages.length > 0 && (
+                <button
+                  type="button"
+                  className="mws-command-send"
+                  onClick={() => setChatOpen((v) => !v)}
+                  aria-label="Toggle assistant conversation"
+                  data-tip={chatOpen ? "Hide history" : "Show history"}
+                  data-tip-pos="top"
+                >
+                  <Icon name="panel" size={14} />
+                </button>
+              )}
               <button
                 type="submit"
                 className="mws-command-send"
-                aria-label="Send planning request"
+                aria-label="Send assistant request"
                 disabled={planBusy || !planPrompt.trim()}
                 data-tip="Send request"
                 data-tip-pos="top"
@@ -1896,8 +2090,6 @@ function Workspace({ projectId }: { projectId: string }) {
               </button>
             </form>
           </div>
-        </div>
-            )}
           </div>
         </div>
 

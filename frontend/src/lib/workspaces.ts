@@ -475,8 +475,8 @@ function normalizeNodes(raw: unknown): Result<CanvasNode[]> {
   for (let i = 0; i < raw.length; i += 1) {
     const entry = raw[i];
     if (!isRecord(entry)) return { ok: false, errors: [`Component ${i + 1} is not an object.`] };
-    const id = text(entry.id, 48);
-    const name = text(entry.name, 80);
+    const id = text(entry.id || entry.key, 48);
+    const name = text(entry.name || entry.title, 80);
     const type = text(entry.type, 24) as NodeType;
     if (!id || seen.has(id)) return { ok: false, errors: [`Component ${i + 1} needs a unique id.`] };
     if (!name) return { ok: false, errors: [`Component ${i + 1} needs a name.`] };
@@ -489,7 +489,7 @@ function normalizeNodes(raw: unknown): Result<CanvasNode[]> {
       kind: "node",
       type,
       name,
-      description: text(entry.description, 500),
+      description: text(entry.description || entry.summary, 500),
       x: number(entry.x, 60 + (i % 4) * 260),
       y: number(entry.y, 60 + Math.floor(i / 4) * 150),
       properties: kvList(entry.properties, 12),

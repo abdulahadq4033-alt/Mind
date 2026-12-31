@@ -29,60 +29,52 @@ def _sample_mern_state(project_id: uuid.UUID) -> dict[str, Any]:
             {
                 "id": "fe-pages",
                 "kind": "node",
-                "type": "service",
-                "title": "React Kanban & Auth UI",
-                "subtitle": "ui_view",
-                "summary": "Login, registration, Kanban board, search, and task filtering.",
-                "x": -120,
-                "y": 40,
-                "w": 220,
-                "h": 110,
-                "status": "active",
+                "type": "frontend",
+                "name": "React Kanban & Auth UI",
+                "description": "Login, registration, Kanban board, search, and task filtering.",
+                "x": 80,
+                "y": 100,
+                "properties": [{"key": "Stack", "value": "React + Tailwind CSS"}],
+                "config": [],
             },
             {
                 "id": "be-api",
                 "kind": "node",
                 "type": "api",
-                "title": "Express REST API",
-                "subtitle": "api_contract",
-                "summary": "POST /api/auth/* and CRUD /api/tasks with Zod validation.",
-                "x": 60,
-                "y": 40,
-                "w": 220,
-                "h": 110,
-                "status": "active",
+                "name": "Express REST API",
+                "description": "POST /api/auth/* and CRUD /api/tasks with Zod validation.",
+                "x": 360,
+                "y": 100,
+                "properties": [{"key": "Runtime", "value": "Node.js + Express"}],
+                "config": [],
             },
             {
                 "id": "auth-core",
                 "kind": "node",
-                "type": "api",
-                "title": "JWT Authentication",
-                "subtitle": "auth_rule",
-                "summary": "Bcrypt password hashing and HS256 JWT route protection.",
-                "x": 60,
-                "y": -90,
-                "w": 220,
-                "h": 110,
-                "status": "active",
+                "type": "auth",
+                "name": "JWT Authentication",
+                "description": "Bcrypt password hashing and HS256 JWT route protection.",
+                "x": 360,
+                "y": 260,
+                "properties": [{"key": "Scheme", "value": "HS256 Bearer JWT"}],
+                "config": [],
             },
             {
                 "id": "db-schema",
                 "kind": "node",
                 "type": "database",
-                "title": "MongoDB & Mongoose Models",
-                "subtitle": "data_entity",
-                "summary": "User and Task collections with ownerId isolation.",
-                "x": 240,
-                "y": 40,
-                "w": 220,
-                "h": 110,
-                "status": "active",
+                "name": "MongoDB & Mongoose Models",
+                "description": "User and Task collections with ownerId isolation.",
+                "x": 640,
+                "y": 100,
+                "properties": [{"key": "Store", "value": "MongoDB"}],
+                "config": [],
             },
         ],
         "edges": [
-            {"id": "e1", "source": "fe-pages", "target": "be-api", "label": "depends_on"},
-            {"id": "e2", "source": "be-api", "target": "auth-core", "label": "secures"},
-            {"id": "e3", "source": "be-api", "target": "db-schema", "label": "depends_on"},
+            {"id": "e1", "from": "fe-pages", "to": "be-api", "label": "depends_on", "kind": "dependency"},
+            {"id": "e2", "from": "be-api", "to": "auth-core", "label": "secures", "kind": "security"},
+            {"id": "e3", "from": "be-api", "to": "db-schema", "label": "depends_on", "kind": "dependency"},
         ],
         "plan": {
             "endpoints": [
@@ -114,32 +106,28 @@ def _sample_erd_state(project_id: uuid.UUID) -> dict[str, Any]:
             {
                 "id": "fe-erd-canvas",
                 "kind": "node",
-                "type": "service",
-                "title": "Interactive ERD Canvas",
-                "subtitle": "ui_view",
-                "summary": "Entity, field, and foreign-key relationship editor.",
-                "x": -80,
-                "y": 0,
-                "w": 220,
-                "h": 110,
-                "status": "active",
+                "type": "frontend",
+                "name": "Interactive ERD Canvas",
+                "description": "Entity, field, and foreign-key relationship editor.",
+                "x": 100,
+                "y": 100,
+                "properties": [],
+                "config": [],
             },
             {
                 "id": "db-schema",
                 "kind": "node",
                 "type": "database",
-                "title": "Schema Validator & DDL Export",
-                "subtitle": "data_entity",
-                "summary": "Validates relational constraints and exports PostgreSQL DDL.",
-                "x": 140,
-                "y": 0,
-                "w": 220,
-                "h": 110,
-                "status": "active",
+                "name": "Schema Validator & DDL Export",
+                "description": "Validates relational constraints and exports PostgreSQL DDL.",
+                "x": 380,
+                "y": 100,
+                "properties": [],
+                "config": [],
             },
         ],
         "edges": [
-            {"id": "e1", "source": "fe-erd-canvas", "target": "db-schema", "label": "depends_on"},
+            {"id": "e1", "from": "fe-erd-canvas", "to": "db-schema", "label": "depends_on", "kind": "dependency"},
         ],
         "planning": {
             "category": "database_application",
@@ -164,10 +152,12 @@ def ensure_demo_workspace_seeded(session: Session, user: User) -> Workspace:
 
     existing_projects, _ = proj_repo.list_page(workspace_id=workspace.id, limit=10)
     if existing_projects:
-        # Repair any earlier demo seed that stored `fields` instead of `columns` in plan.tables.
+        # Repair any earlier demo seed that stored `fields` or `title`/`source` instead of CanvasNode/CanvasEdge fields.
         repaired = False
         for proj in existing_projects:
             state = dict(proj.workspace_state or {})
+            changed_state = False
+
             plan = state.get("plan")
             if isinstance(plan, dict) and isinstance(plan.get("tables"), list):
                 new_tables = []
@@ -179,8 +169,54 @@ def ensure_demo_workspace_seeded(session: Session, user: User) -> Workspace:
                     else:
                         new_tables.append(tbl)
                 if changed:
-                    proj.workspace_state = {**state, "plan": {**plan, "tables": new_tables}}
-                    repaired = True
+                    state = {**state, "plan": {**plan, "tables": new_tables}}
+                    changed_state = True
+
+            items = state.get("items")
+            if isinstance(items, list):
+                new_items = []
+                changed_items = False
+                for item in items:
+                    if isinstance(item, dict) and "name" not in item and isinstance(item.get("title"), str):
+                        new_items.append(
+                            {
+                                **item,
+                                "name": item["title"],
+                                "description": item.get("description") or item.get("summary") or "",
+                                "properties": item.get("properties") if isinstance(item.get("properties"), list) else [],
+                                "config": item.get("config") if isinstance(item.get("config"), list) else [],
+                            }
+                        )
+                        changed_items = True
+                    else:
+                        new_items.append(item)
+                if changed_items:
+                    state = {**state, "items": new_items}
+                    changed_state = True
+
+            edges = state.get("edges")
+            if isinstance(edges, list):
+                new_edges = []
+                changed_edges = False
+                for edge in edges:
+                    if isinstance(edge, dict) and "from" not in edge and edge.get("source") and edge.get("target"):
+                        new_edges.append(
+                            {
+                                **edge,
+                                "from": edge["source"],
+                                "to": edge["target"],
+                            }
+                        )
+                        changed_edges = True
+                    else:
+                        new_edges.append(edge)
+                if changed_edges:
+                    state = {**state, "edges": new_edges}
+                    changed_edges = True
+
+            if changed_state:
+                proj.workspace_state = state
+                repaired = True
         if repaired:
             session.flush()
         return workspace

@@ -185,32 +185,50 @@ export async function POST(request: Request) {
           send({ type: "stage", stage: "planning", status: "start", label: "Building your proposal" });
           const backendNodes =
             backendSpec && Array.isArray(backendSpec.nodes)
-              ? (backendSpec.nodes as Array<Record<string, unknown>>).map((n, idx) => ({
-                  id: String(n.key ?? `node-${idx}`),
-                  kind: "node" as const,
-                  type: (n.category === "database"
-                    ? "database"
-                    : n.category === "backend" || n.category === "security"
-                      ? "api"
-                      : "service") as "database" | "api" | "service",
-                  title: String(n.title ?? "Component"),
-                  subtitle: String(n.node_type ?? "component"),
-                  summary: String(n.description ?? ""),
-                  x: Number((n.position_3d as Record<string, unknown> | undefined)?.x ?? idx * 180),
-                  y: Number((n.position_3d as Record<string, unknown> | undefined)?.y ?? 0),
-                  w: 220,
-                  h: 110,
-                  status: "planned" as const,
-                }))
+              ? (backendSpec.nodes as Array<Record<string, unknown>>).map((n, idx) => {
+                  const rawTitle = typeof n.title === "string" ? n.title.trim() : "";
+                  const rawName = typeof n.name === "string" ? n.name.trim() : "";
+                  const nodeName = rawTitle || rawName || `Component ${idx + 1}`;
+                  const cat = String(n.category ?? "").toLowerCase();
+                  const ntype = String(n.node_type ?? "").toLowerCase();
+                  const mappedType =
+                    cat === "database" || ntype === "data_entity"
+                      ? "database"
+                      : cat === "security" || ntype === "auth_rule"
+                        ? "auth"
+                        : cat === "backend" || ntype === "api_contract"
+                          ? "api"
+                          : cat === "frontend" || ntype === "ui_view"
+                            ? "frontend"
+                            : cat === "ai_ml"
+                              ? "ai"
+                              : cat === "infrastructure" || ntype === "infrastructure"
+                                ? "infra"
+                                : "backend";
+                  return {
+                    id: String(n.key ?? `node-${idx + 1}`),
+                    kind: "node" as const,
+                    type: mappedType as "database" | "api" | "backend" | "frontend" | "auth" | "infra" | "ai",
+                    name: nodeName,
+                    description: String(n.description ?? ""),
+                    x: Number((n.position_3d as Record<string, unknown> | undefined)?.x ?? idx * 240),
+                    y: Number((n.position_3d as Record<string, unknown> | undefined)?.y ?? 80),
+                    properties: [],
+                    config: [],
+                  };
+                })
               : null;
           const backendEdges =
             backendSpec && Array.isArray(backendSpec.dependencies)
-              ? (backendSpec.dependencies as Array<Record<string, unknown>>).map((e, idx) => ({
-                  id: `be-edge-${idx}`,
-                  source: String(e.source ?? ""),
-                  target: String(e.target ?? ""),
-                  label: String(e.type ?? "depends_on"),
-                }))
+              ? (backendSpec.dependencies as Array<Record<string, unknown>>)
+                  .filter((e) => e.source && e.target && e.source !== e.target)
+                  .map((e, idx) => ({
+                    id: `be-edge-${idx + 1}`,
+                    from: String(e.source),
+                    to: String(e.target),
+                    label: String(e.type ?? "depends_on"),
+                    kind: "dependency" as const,
+                  }))
               : null;
 
           let candidate: unknown = {

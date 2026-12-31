@@ -53,6 +53,8 @@ type Props = {
   onRevertIntegration: (integrationId: string) => Promise<{ ok: boolean; note: string }>;
   onOpenView: (view: string) => void;
   onToast: (message: string) => void;
+  onContextChange?: (ctx: { analysis: RepoAnalysis; selectedNode: RepoGraphNode | null } | null) => void;
+  onAskSharedAssistant?: (question: string) => void;
 };
 
 type Stage = "idle" | "searching" | "results" | "analyzing" | "explorer" | "error";
@@ -584,6 +586,8 @@ export function OpenSourceExplorer({
   onRevertIntegration,
   onOpenView,
   onToast,
+  onContextChange,
+  onAskSharedAssistant,
 }: Props) {
   const { user } = useAuth();
   const reduce = Boolean(useReducedMotion());
@@ -682,6 +686,17 @@ export function OpenSourceExplorer({
   /* ---------- Derived node lookup ---------- */
   const nodeById = structures?.nodeById ?? new Map<string, RepoGraphNode>();
   const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null;
+
+  useEffect(() => {
+    if (!onContextChange) return;
+    onContextChange(analysis ? { analysis, selectedNode } : null);
+  }, [analysis, selectedNode, onContextChange]);
+
+  useEffect(() => {
+    return () => {
+      onContextChange?.(null);
+    };
+  }, [onContextChange]);
 
   /* ---------- Visible nodes (progressive exploration + filter) ---------- */
   const visibleNodes = useMemo<RepoGraphNode[]>(() => {
@@ -2457,149 +2472,10 @@ export function OpenSourceExplorer({
               )}
             </div>
 
-            {/* AI assistant */}
-            <div className="ose-ai-wrap">
-              {aiBusy && (
-                <div className="ose-ai-answer" role="status" aria-live="polite">
-                  <div className="ose-ai-head">
-                    <span className="mono-label">REPOSITORY ASSISTANT</span>
-                    <span className="ose-ai-engine">Reading the repository snapshot…</span>
-                  </div>
-                  <p className="ose-loading-line">Searching files, symbols, and dependency paths…</p>
-                </div>
-              )}
-              {aiError && !aiBusy && (
-                <div className="ose-ai-answer" role="alert">
-                  <div className="ose-ai-head">
-                    <span className="mono-label">REPOSITORY ASSISTANT</span>
-                    <button
-                      type="button"
-                      className="ose-ai-close"
-                      aria-label="Dismiss answer"
-                      onClick={() => setAiError("")}
-                    >
-                      <Icon name="close" size={12} />
-                    </button>
-                  </div>
-                  <div className="ose-inline-error">
-                    <span>{aiError}</span>
-                    <button type="button" onClick={() => void askAi(lastAiQuestionRef.current)}>
-                      Try again
-                    </button>
-                  </div>
-                </div>
-              )}
-              {aiResult && !aiBusy && (
-                <div className="ose-ai-answer" role="status" aria-live="polite" data-ose-answer="1">
-                  <div className="ose-ai-head">
-                    <span className="mono-label">REPOSITORY ASSISTANT</span>
-                    <span className="ose-ai-engine" data-engine={aiResult.engine.mode}>
-                      {aiResult.engine.label}
-                      {aiResult.engine.mode === "local" ? " · no AI model connected" : aiResult.engine.model ? ` · ${aiResult.engine.model}` : ""}
-                    </span>
-                    <button
-                      type="button"
-                      className="ose-ai-close"
-                      aria-label="Close answer"
-                      onClick={() => setAiResult(null)}
-                    >
-                      <Icon name="close" size={12} />
-                    </button>
-                  </div>
-                  <p className="ose-ai-text">{aiResult.answer}</p>
-                  {aiResult.citations.length > 0 && (
-                    <div className="ose-ai-cites">
-                      {aiResult.citations.slice(0, 8).map((citation, index) => {
-                        const targetId =
-                          citation.nodeId ??
-                          (citation.path ? structures.fileByPath.get(citation.path)?.id : undefined);
-                        return (
-                          <button
-                            key={`${citation.path}:${citation.lineStart ?? 0}:${index}`}
-                            type="button"
-                            className="ose-ai-cite"
-                            onClick={() => {
-                              if (targetId) revealNode(targetId);
-                            }}
-                            disabled={!targetId}
-                          >
-                            <Icon name="note" size={11} />
-                            {citation.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {aiResult.followUps && aiResult.followUps.length > 0 && (
-                    <div className="ose-ai-follow">
-                      {aiResult.followUps.slice(0, 4).map((followUp) => (
-                        <button
-                          key={followUp}
-                          type="button"
-                          className="ose-example"
-                          onClick={() => void askAi(followUp)}
-                        >
-                          {followUp}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-              <div className="ose-ai-chips" role="group" aria-label="Suggested questions">
-                {(selectedNode
-                  ? [
-                      `Explain how ${selectedNode.name} works in this repository`,
-                      `Which files are required for ${selectedNode.name}?`,
-                      "Can I use this component in my existing project?",
-                    ]
-                  : AI_SUGGESTIONS
-                ).map((suggestion) => (
-                  <button
-                    key={suggestion}
-                    type="button"
-                    className="ose-example"
-                    onClick={() => void askAi(suggestion)}
-                    disabled={aiBusy}
-                  >
-                    {suggestion}
-                  </button>
-                ))}
-              </div>
-              <form className="ose-ai-form" onSubmit={submitAi}>
-                <Icon name="spark" size={15} />
-                {selectedNode && (
-                  <span className="ose-ai-context">
-                    Context: {shortText(selectedNode.name, 22)}
-                    <button
-                      type="button"
-                      aria-label="Clear assistant context"
-                      onClick={() => setSelectedNodeId(null)}
-                    >
-                      <Icon name="close" size={9} />
-                    </button>
-                  </span>
-                )}
-                <input
-                  ref={aiInputRef}
-                  type="text"
-                  value={aiQuestion}
-                  onChange={(event) => setAiQuestion(event.target.value)}
-                  placeholder="Ask about this repository: request lifecycle, authentication, coupling…"
-                  aria-label="Ask about this repository"
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-                <button type="submit" aria-label="Ask repository assistant" disabled={aiBusy || aiQuestion.trim().length < 2}>
-                  {aiBusy ? <span className="ose-spinner" aria-hidden="true" /> : <Icon name="send" size={14} />}
-                </button>
-              </form>
-              <p className="ose-ai-note">
-                Answers come from the pinned analysis of {repo.fullName} @ {analysis.commitSha.slice(0, 7)}.
-                The local analyzer only reports files, symbols, and edges it found; it does not
-                invent components. Engine: {analysis.analysisEngine.label}.
-              </p>
-            </div>
+            {/* Shared workspace assistant handles OSE questions at the bottom bar */}
+            <p className="ose-ai-note" style={{ marginTop: 8 }}>
+              Snapshot: {repo.fullName} @ {analysis.commitSha.slice(0, 7)} · Use the workspace assistant below to ask about this repository, compatibility, or integration.
+            </p>
           </div>
 
           {/* Side column: selection + inspector */}
@@ -2910,8 +2786,12 @@ export function OpenSourceExplorer({
                       type="button"
                       className="ose-action"
                       onClick={() => {
-                        setAiQuestion(`Explain how ${selectedNode.name} works in this repository`);
-                        aiInputRef.current?.focus();
+                        const q = `Explain how ${selectedNode.name} works in this repository`;
+                        if (onAskSharedAssistant) {
+                          onAskSharedAssistant(q);
+                        } else {
+                          setAiQuestion(q);
+                        }
                       }}
                     >
                       <Icon name="spark" size={13} />
