@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import uuid
 from typing import Any, Literal
@@ -34,9 +35,11 @@ from mind.domain.proposals import (
     UpdateNodeOp,
 )
 from mind.repositories.db import create_db_engine, create_session_factory
+from mind.repositories.models import AuditEvent
 from mind.repositories.nodes import NodeRepository
 from mind.repositories.projects import ProjectRepository
 from mind.services.actions import ActionService
+from mind.services.context_registry import ContextRegistryService
 from mind.services.graph import GraphReadService
 from mind.services.proposals import ProposalService
 from mind.services.reports import ReportService
@@ -102,6 +105,43 @@ class ReportImplementationResultInput(_StrictModel):
     notes: str | None = None
 
 
+class GetNodeContextInput(_StrictModel):
+    project_id: uuid.UUID
+    node_id: uuid.UUID
+
+
+class SearchProjectContextInput(_StrictModel):
+    project_id: uuid.UUID
+    query: str = Field(min_length=1, max_length=500)
+    node_id: uuid.UUID | None = None
+    attachment_types: list[str] | None = Field(default=None, max_length=16)
+
+
+class GetContextAttachmentInput(_StrictModel):
+    project_id: uuid.UUID
+    attachment_id: uuid.UUID
+
+
+class ListNodeToolsInput(_StrictModel):
+    project_id: uuid.UUID
+    node_id: uuid.UUID
+
+
+class CheckToolRequirementsInput(_StrictModel):
+    project_id: uuid.UUID
+    tool_id: str = Field(min_length=1, max_length=200)
+
+
+class RequestContextUpdateInput(_StrictModel):
+    project_id: uuid.UUID
+    node_id: uuid.UUID
+    title: str = Field(min_length=1, max_length=300)
+    attachment_type: str = Field(min_length=1, max_length=64)
+    proposed_content: str = Field(min_length=1, max_length=8000)
+    reason: str = Field(min_length=1, max_length=2000)
+    idempotency_key: str = Field(min_length=1, max_length=200)
+
+
 def _ok(data: dict[str, Any], revision: int) -> CallToolResult:
     body = {"ok": True, "data": data, "revision": revision}
     return CallToolResult(
@@ -135,6 +175,28 @@ def _map_mind_error(exc: MindError) -> CallToolResult:
         code = "INVALID_OPERATION" if exc.code == "INVALID_OPERATION" else "VALIDATION_ERROR"
         return _err(code, exc.message, exc.details)
     return _err("INTERNAL_ERROR", exc.message, exc.details)
+
+
+def _audit_mcp_call(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    tool_name: str,
+    details: dict[str, Any] | None = None,
+) -> None:
+    """Record an immutable audit event for MCP tool invocations."""
+    try:
+        session.add(
+            AuditEvent(
+                project_id=project_id,
+                actor_id=None,
+                action=f"mcp.{tool_name}",
+                details=details or {},
+            )
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
 
 
 def _resolve_allowed_project(
@@ -560,14 +622,335 @@ def create_mcp_server(
         except MindError as exc:
             return _map_mind_error(exc)
 
+    @mcp.tool()
+    def get_node_context(project_id: str, node_id: str) -> CallToolResult:
+        """Retrieve lazy node-scoped context, dependencies, attachment refs, tasks, and tools."""
+        try:
+            req = GetNodeContextInput.model_validate({"project_id": project_id, "node_id": node_id})
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                data = ContextRegistryService(session).get_node_context(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    node_id=req.node_id,
+                    for_agent=True,
+                )
+                rev = int(data.pop("revision"))
+                _audit_mcp_call(
+                    session,
+                    project_id=req.project_id,
+                    tool_name="get_node_context",
+                    details={"node_id": str(req.node_id)},
+                )
+                return _ok(data, rev)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def search_project_context(
+        project_id: str,
+        query: str,
+        node_id: str | None = None,
+        attachment_types: list[str] | None = None,
+    ) -> CallToolResult:
+        """Search authorized project context attachments by keyword and type."""
+        try:
+            req = SearchProjectContextInput.model_validate(
+                {
+                    "project_id": project_id,
+                    "query": query,
+                    "node_id": node_id,
+                    "attachment_types": attachment_types,
+                }
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                data = ContextRegistryService(session).search_project_context(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    query=req.query,
+                    node_id=req.node_id,
+                    attachment_types=req.attachment_types,
+                    for_agent=True,
+                )
+                rev = int(data.pop("revision"))
+                return _ok(data, rev)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_context_attachment(project_id: str, attachment_id: str) -> CallToolResult:
+        """Retrieve authorized attachment content, provenance, and version info."""
+        try:
+            req = GetContextAttachmentInput.model_validate(
+                {"project_id": project_id, "attachment_id": attachment_id}
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(req.project_id)
+                assert project is not None
+                data = ContextRegistryService(session).get_context_attachment(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    attachment_id=req.attachment_id,
+                    for_agent=True,
+                )
+                return _ok({"attachment": data}, project.current_revision)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def list_node_tools(project_id: str, node_id: str) -> CallToolResult:
+        """List MCP tools associated with a node along with schemas and permissions."""
+        try:
+            req = ListNodeToolsInput.model_validate({"project_id": project_id, "node_id": node_id})
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                data = ContextRegistryService(session).list_node_tools(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    node_id=req.node_id,
+                )
+                rev = int(data.pop("revision"))
+                return _ok(data, rev)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def check_tool_requirements(project_id: str, tool_id: str) -> CallToolResult:
+        """Check availability, required permissions, and prerequisites for an MCP tool."""
+        try:
+            req = CheckToolRequirementsInput.model_validate(
+                {"project_id": project_id, "tool_id": tool_id}
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                data = ContextRegistryService(session).check_tool_requirements(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    tool_id=req.tool_id,
+                )
+                rev = int(data.pop("revision"))
+                return _ok(data, rev)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def request_context_update(
+        project_id: str,
+        node_id: str,
+        title: str,
+        attachment_type: str,
+        proposed_content: str,
+        reason: str,
+        idempotency_key: str,
+    ) -> CallToolResult:
+        """Request new or updated context on a node (creates a pending proposal, never auto-approves)."""
+        try:
+            req = RequestContextUpdateInput.model_validate(
+                {
+                    "project_id": project_id,
+                    "node_id": node_id,
+                    "title": title,
+                    "attachment_type": attachment_type,
+                    "proposed_content": proposed_content,
+                    "reason": reason,
+                    "idempotency_key": idempotency_key,
+                }
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                data = ContextRegistryService(session).request_context_update(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    node_id=req.node_id,
+                    title=req.title,
+                    attachment_type=req.attachment_type,
+                    proposed_content=req.proposed_content,
+                    reason=req.reason,
+                    idempotency_key=req.idempotency_key,
+                )
+                rev = int(data.pop("revision"))
+                return _ok(data, rev)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.resource("mind://projects/{project_id}/overview")
+    def resource_project_overview(project_id: str) -> str:
+        """Read-only project overview resource."""
+        pid = uuid.UUID(project_id)
+        with factory() as session:
+            _resolve_allowed_project(session, project_id=pid, allowed_project_ids=allow_list)
+            project = ProjectRepository(session).get_by_id_unscoped(pid)
+            assert project is not None
+            return json.dumps(
+                {
+                    "id": str(project.id),
+                    "name": project.name,
+                    "description": project.description,
+                    "category": project.category,
+                    "status": project.status,
+                    "current_revision": project.current_revision,
+                }
+            )
+
+    @mcp.resource("mind://projects/{project_id}/architecture")
+    def resource_project_architecture(project_id: str) -> str:
+        """Read-only approved project architecture graph resource."""
+        pid = uuid.UUID(project_id)
+        with factory() as session:
+            ws_id = _resolve_allowed_project(
+                session, project_id=pid, allowed_project_ids=allow_list
+            )
+            data = GraphReadService(session).get_project_context(
+                workspace_id=ws_id, project_id=pid, depth=1, max_nodes=100
+            )
+            return json.dumps(data)
+
+    @mcp.resource("mind://projects/{project_id}/nodes/{node_id}")
+    def resource_node(project_id: str, node_id: str) -> str:
+        """Read-only node context resource."""
+        pid = uuid.UUID(project_id)
+        nid = uuid.UUID(node_id)
+        with factory() as session:
+            ws_id = _resolve_allowed_project(
+                session, project_id=pid, allowed_project_ids=allow_list
+            )
+            data = ContextRegistryService(session).get_node_context(
+                workspace_id=ws_id, project_id=pid, node_id=nid, for_agent=True
+            )
+            return json.dumps(data)
+
+    @mcp.resource("mind://projects/{project_id}/tasks/{task_id}")
+    def resource_task(project_id: str, task_id: str) -> str:
+        """Read-only implementation task resource."""
+        pid = uuid.UUID(project_id)
+        tid = uuid.UUID(task_id)
+        with factory() as session:
+            ws_id = _resolve_allowed_project(
+                session, project_id=pid, allowed_project_ids=allow_list
+            )
+            data = GraphReadService(session).get_implementation_task(
+                workspace_id=ws_id, project_id=pid, task_id=tid
+            )
+            return json.dumps(data)
+
+    @mcp.resource("mind://projects/{project_id}/decisions")
+    def resource_decisions(project_id: str) -> str:
+        """Read-only approved architectural decisions for a project."""
+        pid = uuid.UUID(project_id)
+        with factory() as session:
+            ws_id = _resolve_allowed_project(
+                session, project_id=pid, allowed_project_ids=allow_list
+            )
+            nodes, _ = GraphReadService(session).list_nodes(
+                workspace_id=ws_id, project_id=pid, node_type="decision", limit=100
+            )
+            return json.dumps(
+                [{"id": str(n.id), "key": n.key, "title": n.title, "data": n.data} for n in nodes]
+            )
+
+    @mcp.resource("mind://projects/{project_id}/conventions")
+    def resource_conventions(project_id: str) -> str:
+        """Read-only project conventions and planning metadata."""
+        pid = uuid.UUID(project_id)
+        with factory() as session:
+            _resolve_allowed_project(session, project_id=pid, allowed_project_ids=allow_list)
+            project = ProjectRepository(session).get_by_id_unscoped(pid)
+            assert project is not None
+            state = dict(project.workspace_state or {})
+            return json.dumps(
+                {
+                    "project_id": str(project.id),
+                    "planning": state.get("planning", {}),
+                    "conventions": state.get("conventions", []),
+                }
+            )
+
+    @mcp.prompt()
+    def implement_next_task(project_id: str) -> str:
+        """Prompt workflow to retrieve and implement the next task from Mind."""
+        return (
+            f"1. Call get_project_context(project_id='{project_id}') for overview.\n"
+            f"2. Call get_implementation_task(project_id='{project_id}') to pick the next task.\n"
+            "3. For each related node, call get_node_context and list_node_tools.\n"
+            "4. Fetch only required attachments via get_context_attachment.\n"
+            "5. Implement, run tests, and call report_implementation_result."
+        )
+
+    @mcp.prompt()
+    def inspect_node_before_implementation(project_id: str, node_id: str) -> str:
+        """Prompt workflow to inspect a node's specs, dependencies, and tools before coding."""
+        return (
+            f"Call get_node_context(project_id='{project_id}', node_id='{node_id}') and "
+            f"list_node_tools(project_id='{project_id}', node_id='{node_id}'). "
+            "Retrieve relevant attachments with get_context_attachment before writing code."
+        )
+
+    @mcp.prompt()
+    def review_architecture_change(project_id: str) -> str:
+        """Prompt workflow to analyze impact before proposing an architecture change."""
+        return (
+            f"Run check_architecture_impact(project_id='{project_id}', ...) first, then "
+            "submit a proposal with propose_architecture_change. Never assume auto-approval."
+        )
+
+    @mcp.prompt()
+    def validate_implementation(project_id: str, task_id: str) -> str:
+        """Prompt workflow to validate an implementation against task acceptance criteria."""
+        return (
+            f"Fetch task via get_implementation_task(project_id='{project_id}', task_id='{task_id}'). "
+            "Verify all acceptance criteria and validation_criteria attachments pass."
+        )
+
+    @mcp.prompt()
+    def report_implementation_results_prompt(project_id: str, task_id: str) -> str:
+        """Prompt workflow to report implementation results and test evidence to Mind."""
+        return (
+            f"Call report_implementation_result(project_id='{project_id}', task_id='{task_id}', ...) "
+            "with exact modified files and executed test commands/results."
+        )
+
     return mcp
 
 
 def main() -> None:
-    """Run Mind MCP server over stdio."""
-    logger.info("Starting Mind stdio MCP server")
+    """Run Mind MCP server over stdio (default) or streamable-http."""
+    transport: Literal["stdio", "streamable-http"] = "stdio"
+    if "--transport" in sys.argv:
+        idx = sys.argv.index("--transport")
+        if idx + 1 < len(sys.argv) and sys.argv[idx + 1] == "streamable-http":
+            transport = "streamable-http"
+    elif os.environ.get("MIND_MCP_TRANSPORT", "").strip().lower() == "streamable-http":
+        transport = "streamable-http"
+
+    logger.info("Starting Mind MCP server (%s)", transport)
     server = create_mcp_server()
-    server.run(transport="stdio")
+    server.run(transport=transport)
 
 
 if __name__ == "__main__":

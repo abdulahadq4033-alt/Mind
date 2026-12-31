@@ -584,3 +584,114 @@ class AuditEvent(Base):
         nullable=False,
         server_default=func.now(),
     )
+
+
+class ContextAttachment(Base):
+    """Typed, versioned context attachment scoped to a project and node."""
+
+    __tablename__ = "context_attachments"
+    __table_args__ = (
+        CheckConstraint(
+            "attachment_type IN ("
+            "'specification', 'requirement', 'technical_documentation', "
+            "'github_repository', 'repository_file', 'repository_directory', "
+            "'selected_repository_component', 'code_snippet', 'api_contract', "
+            "'database_schema', 'mcp_tool_reference', 'dependency', "
+            "'implementation_task', 'validation_criteria', 'test_case', 'generated_artifact'"
+            ")",
+            name="ck_context_attachments_type",
+        ),
+        CheckConstraint(
+            "provenance IN ('human', 'model', 'imported')",
+            name="ck_context_attachments_provenance",
+        ),
+        CheckConstraint(
+            "permission_scope IN ('public_project', 'authorized_agent', 'human_only')",
+            name="ck_context_attachments_permission",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    node_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("nodes.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    attachment_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    source: Mapped[str] = mapped_column(String(200), nullable=False, default="user")
+    content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    external_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    provenance: Mapped[str] = mapped_column(String(32), nullable=False, default="human")
+    permission_scope: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="authorized_agent"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class ContextVersion(Base):
+    """Immutable version history entry for a ContextAttachment."""
+
+    __tablename__ = "context_versions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    attachment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("context_attachments.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    node_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("nodes.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    previous_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    updated_value: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    actor: Mapped[str] = mapped_column(String(120), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class ResearchCache(Base):
+    """Cached repository and workspace research results to avoid redundant lookups."""
+
+    __tablename__ = "research_cache"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    cache_key: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    category: Mapped[str] = mapped_column(String(120), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )

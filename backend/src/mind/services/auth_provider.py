@@ -18,6 +18,7 @@ from mind.services.auth import AuthService, hash_password
 
 DEMO_EMAIL = "demo@mind.local"
 DEMO_PASSWORD = "MindDemo123!"
+DEMO_ALT_PASSWORDS = {DEMO_PASSWORD, "MindDemo@2026"}
 DEMO_NAME = "Mind Demo Architect"
 
 _JWKS_CLIENTS: dict[str, PyJWKClient] = {}
@@ -104,7 +105,7 @@ class DemoAuthProvider:
                     "Demo authentication is disabled in production or by configuration.",
                     code="demo_auth_disabled",
                 )
-            if password != DEMO_PASSWORD:
+            if password not in DEMO_ALT_PASSWORDS:
                 raise UnauthorizedError("Invalid email or password.")
             return self.authenticate_demo(remember=remember)
 

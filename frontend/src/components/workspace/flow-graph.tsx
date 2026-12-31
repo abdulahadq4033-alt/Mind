@@ -1,7 +1,13 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { Icon } from "@/components/icon";
+
+const FlowGraph3DView = dynamic(
+  () => import("@/components/workspace/flow-graph-3d").then((mod) => mod.FlowGraph3DView),
+  { ssr: false },
+);
 import { cx } from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -64,6 +70,7 @@ export function FlowGraphWorkspace({ project, designs, onSaveFlows, onRevertDesi
   const [multi, setMulti] = useState<string[]>([]);
   const [sideTab, setSideTab] = useState<"analysis" | "simulate" | "guide">("analysis");
   const [mode, setMode] = useState<"select" | "connect">("select");
+  const [viewDim, setViewDim] = useState<"3d" | "2d">("3d");
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [hiddenCategories, setHiddenCategories] = useState<Set<FlowNodeCategory>>(new Set());
@@ -905,6 +912,22 @@ export function FlowGraphWorkspace({ project, designs, onSaveFlows, onRevertDesi
                 <input className="ds-input dsf-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search pages and interactions…" aria-label="Search flow graph" />
               </div>
               <div className="dsf-tool-group dsf-tool-right">
+                <button
+                  type="button"
+                  className={cx("ds-btn", viewDim === "3d" && "is-primary")}
+                  onClick={() => setViewDim("3d")}
+                  aria-pressed={viewDim === "3d"}
+                >
+                  3D
+                </button>
+                <button
+                  type="button"
+                  className={cx("ds-btn", viewDim === "2d" && "is-primary")}
+                  onClick={() => setViewDim("2d")}
+                  aria-pressed={viewDim === "2d"}
+                >
+                  2D
+                </button>
                 <button type="button" className="ds-icon-btn" onClick={() => zoomBy(0.85)} aria-label="Zoom out"><Icon name="zoom-out" size={15} /></button>
                 <span className="ds-kind dsf-zoom">{Math.round(transform.k * 100)}%</span>
                 <button type="button" className="ds-icon-btn" onClick={() => zoomBy(1.18)} aria-label="Zoom in"><Icon name="zoom-in" size={15} /></button>
@@ -919,6 +942,19 @@ export function FlowGraphWorkspace({ project, designs, onSaveFlows, onRevertDesi
               ))}
             </div>
             <div className="dsf-canvas" ref={graphRef}>
+              {viewDim === "3d" ? (
+                <FlowGraph3DView
+                  nodes={visibleNodes}
+                  edges={active.edges}
+                  selectedNodeId={selection?.kind === "node" ? selection.id : null}
+                  onSelectNode={(nodeId) => {
+                    setSelection({ kind: "node", id: nodeId });
+                    setMulti([nodeId]);
+                  }}
+                  width={size.w}
+                  height={size.h}
+                />
+              ) : (
               <svg
                 ref={svgRef}
                 className="dsf-svg"
@@ -992,6 +1028,7 @@ export function FlowGraphWorkspace({ project, designs, onSaveFlows, onRevertDesi
                   )}
                 </g>
               </svg>
+              )}
               {connectFrom && <div className="dsf-connect-hint" role="status"><Icon name="relation" size={14} /> Choose the target node for this transition. Press Esc to cancel.</div>}
               {active.nodes.length > 0 && visibleNodes.length === 0 && <div className="dsf-connect-hint">All nodes are hidden by filters or collapsed groups. Adjust the filters above.</div>}
             </div>

@@ -100,13 +100,44 @@ export async function POST(request: Request) {
         if (input.mode === "create") {
           send({ type: "stage", stage: "understanding", status: "start", label: "Understanding your idea" });
           const { blueprint, proposal: base } = preparePlan(input.prompt, input.name);
+
+          // Query FastAPI project-aware classification & research engine when available.
+          let backendSpec: Record<string, unknown> | null = null;
+          try {
+            const apiUrl = (process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
+            const beResp = await fetch(`${apiUrl}/api/v1/planning/generate`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                description: input.prompt,
+                name: input.name || base.name,
+                enable_live_github: true,
+              }),
+              signal: AbortSignal.timeout(6000),
+            });
+            if (beResp.ok) {
+              backendSpec = (await beResp.json()) as Record<string, unknown>;
+            }
+          } catch {
+            /* Fall back to local rule-based planner if backend is unreachable. */
+          }
+
+          const backendClass =
+            backendSpec && typeof backendSpec.classification === "object" && backendSpec.classification
+              ? (backendSpec.classification as Record<string, unknown>)
+              : null;
+          const resolvedCategory =
+            backendClass && typeof backendClass.project_category === "string"
+              ? backendClass.project_category
+              : base.category;
+
           const followUpCount = base.understanding.followUps.length;
           send({
             type: "stage",
             stage: "understanding",
             status: "done",
             label: "Understanding your idea",
-            detail: `Category: ${base.category} · ${base.understanding.functional.length} requirements found${
+            detail: `Category: ${resolvedCategory} · ${base.understanding.functional.length} requirements found${
               followUpCount
                 ? ` · ${followUpCount} follow-up ${followUpCount === 1 ? "question" : "questions"}`
                 : ""
@@ -115,6 +146,27 @@ export async function POST(request: Request) {
 
           send({ type: "stage", stage: "research", status: "start", label: "Researching real examples" });
           const research = await runResearch(blueprint, base.technologies);
+          if (backendSpec && Array.isArray(backendSpec.repository_references)) {
+            for (const rawRef of backendSpec.repository_references) {
+              if (!rawRef || typeof rawRef !== "object") continue;
+              const r = rawRef as Record<string, unknown>;
+              const url = typeof r.url === "string" ? r.url : "";
+              const name = typeof r.name === "string" ? r.name : "";
+              if (url && name && !research.references.some((existing) => existing.url === url)) {
+                research.references.unshift({
+                  id: `be-${name.replace(/[^a-z0-9]/gi, "-").toLowerCase()}`,
+                  title: name,
+                  url,
+                  source: "github",
+                  pattern: Array.isArray(r.patterns) && r.patterns.length > 0 ? String(r.patterns[0]) : "Architecture pattern",
+                  why: typeof r.description === "string" && r.description ? r.description : "Identified by Mind research agent",
+                  limitations: [],
+                  verified: true,
+                  meta: typeof r.license === "string" ? `License: ${r.license}` : undefined,
+                });
+              }
+            }
+          }
           const githubCount = research.references.filter((ref) => ref.source === "github").length;
           const docsCount = research.references.filter((ref) => ref.source === "docs").length;
           send({
@@ -131,7 +183,50 @@ export async function POST(request: Request) {
           });
 
           send({ type: "stage", stage: "planning", status: "start", label: "Building your proposal" });
-          let candidate: unknown = { ...base, research };
+          const backendNodes =
+            backendSpec && Array.isArray(backendSpec.nodes)
+              ? (backendSpec.nodes as Array<Record<string, unknown>>).map((n, idx) => ({
+                  id: String(n.key ?? `node-${idx}`),
+                  kind: "node" as const,
+                  type: (n.category === "database"
+                    ? "database"
+                    : n.category === "backend" || n.category === "security"
+                      ? "api"
+                      : "service") as "database" | "api" | "service",
+                  title: String(n.title ?? "Component"),
+                  subtitle: String(n.node_type ?? "component"),
+                  summary: String(n.description ?? ""),
+                  x: Number((n.position_3d as Record<string, unknown> | undefined)?.x ?? idx * 180),
+                  y: Number((n.position_3d as Record<string, unknown> | undefined)?.y ?? 0),
+                  w: 220,
+                  h: 110,
+                  status: "planned" as const,
+                }))
+              : null;
+          const backendEdges =
+            backendSpec && Array.isArray(backendSpec.dependencies)
+              ? (backendSpec.dependencies as Array<Record<string, unknown>>).map((e, idx) => ({
+                  id: `be-edge-${idx}`,
+                  source: String(e.source ?? ""),
+                  target: String(e.target ?? ""),
+                  label: String(e.type ?? "depends_on"),
+                }))
+              : null;
+
+          let candidate: unknown = {
+            ...base,
+            category: resolvedCategory,
+            research,
+            ...(backendNodes && backendNodes.length > 0
+              ? {
+                  architecture: {
+                    ...base.architecture,
+                    nodes: backendNodes,
+                    edges: backendEdges ?? [],
+                  },
+                }
+              : {}),
+          };
           const config = modelConfig();
           if (config) {
             const raw = await requestModelPlan(input.prompt, null);

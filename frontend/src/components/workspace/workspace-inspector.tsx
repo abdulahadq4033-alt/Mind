@@ -1,9 +1,17 @@
 "use client";
 
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { motion } from "motion/react";
 import { Icon } from "@/components/icon";
 import { cx, EASE_OUT } from "@/components/ui";
+import { useAuth } from "@/lib/auth-context";
+import {
+  CONTEXT_ATTACHMENT_TYPES,
+  contextRegistryService,
+  type ContextAttachmentItem,
+  type ContextAttachmentType,
+  type ContextVersionItem,
+} from "@/lib/context-registry-service";
 import { formatRelative } from "@/lib/format";
 import {
   NODE_META,
@@ -505,10 +513,189 @@ function NodeInspector({
         </div>
       </section>
 
+      <section className="mws-insp-section">
+        <div className="mws-insp-section-head">
+          <span className="mono-label">CONTEXT REGISTRY</span>
+        </div>
+        <NodeContextRegistryPanel projectId={project.id} nodeId={item.id} />
+      </section>
+
       <div className="mws-insp-foot">
         <button type="button" className="mws-danger-link" onClick={onDeleteSelection}>
           <Icon name="trash" size={14} />
           Delete component
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function NodeContextRegistryPanel({
+  projectId,
+  nodeId,
+}: {
+  projectId: string;
+  nodeId: string;
+}) {
+  const { user } = useAuth();
+  const [attachments, setAttachments] = useState<ContextAttachmentItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [type, setType] = useState<ContextAttachmentType>("specification");
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+  const [externalRef, setExternalRef] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [versions, setVersions] = useState<Record<string, ContextVersionItem[]>>({});
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    setLoading(true);
+    setError(null);
+    contextRegistryService
+      .listNodeAttachments(user.id, projectId, nodeId)
+      .then((items) => {
+        if (active) setAttachments(items);
+      })
+      .catch(() => {
+        if (active) setAttachments([]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, projectId, nodeId]);
+
+  const handleAttach = async () => {
+    if (!user?.id || !title.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const created = await contextRegistryService.createAttachment(user.id, projectId, {
+        node_id: nodeId,
+        attachment_type: type,
+        title: title.trim(),
+        content: content.trim() || undefined,
+        external_ref: externalRef.trim() || undefined,
+      });
+      setAttachments((prev) => [...prev, created]);
+      setTitle("");
+      setContent("");
+      setExternalRef("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not attach context.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (attachmentId: string) => {
+    if (!user?.id) return;
+    try {
+      await contextRegistryService.deleteAttachment(user.id, projectId, attachmentId);
+      setAttachments((prev) => prev.filter((a) => a.id !== attachmentId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove attachment.");
+    }
+  };
+
+  const handleToggleVersions = async (attachmentId: string) => {
+    if (!user?.id) return;
+    if (versions[attachmentId]) {
+      setVersions((prev) => {
+        const next = { ...prev };
+        delete next[attachmentId];
+        return next;
+      });
+      return;
+    }
+    try {
+      const list = await contextRegistryService.listVersions(user.id, projectId, attachmentId);
+      setVersions((prev) => ({ ...prev, [attachmentId]: list }));
+    } catch {
+      /* Ignore history fetch failure. */
+    }
+  };
+
+  return (
+    <div className="mws-ctx-registry">
+      {loading && <p className="mws-conn-empty">Loading attached context…</p>}
+      {error && <p className="field-error" role="alert">{error}</p>}
+      {!loading && attachments.length === 0 && (
+        <p className="mws-conn-empty">No typed context attachments yet.</p>
+      )}
+      {attachments.map((att) => (
+        <div key={att.id} className="mws-prop-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 4 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+            <strong style={{ fontSize: 12 }}>{att.title}</strong>
+            <span className="mono-label" style={{ fontSize: 10 }}>
+              {att.attachment_type} · v{att.version}
+            </span>
+          </div>
+          {att.content && <p style={{ fontSize: 11.5, opacity: 0.85, margin: 0 }}>{att.content}</p>}
+          {att.external_ref && <p style={{ fontSize: 11, opacity: 0.7, margin: 0 }}>{att.external_ref}</p>}
+          <div style={{ display: "flex", gap: 8, marginTop: 2 }}>
+            <button type="button" className="mws-text-action" onClick={() => handleToggleVersions(att.id)}>
+              {versions[att.id] ? "Hide history" : "History"}
+            </button>
+            <button type="button" className="mws-text-action" onClick={() => handleDelete(att.id)}>
+              Remove
+            </button>
+          </div>
+          {versions[att.id] && (
+            <ul style={{ margin: "4px 0 0", paddingLeft: 14, fontSize: 11, opacity: 0.8 }}>
+              {versions[att.id].map((v) => (
+                <li key={v.id}>
+                  v{v.version} by {v.actor} — {v.reason || "Updated"}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ))}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+        <select
+          className="mws-input"
+          aria-label="Context attachment type"
+          value={type}
+          onChange={(e) => setType(e.target.value as ContextAttachmentType)}
+        >
+          {CONTEXT_ATTACHMENT_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+        <input
+          className="mws-input"
+          placeholder="Attachment title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <input
+          className="mws-input"
+          placeholder="External URL / repo / tool ref (optional)"
+          value={externalRef}
+          onChange={(e) => setExternalRef(e.target.value)}
+        />
+        <textarea
+          className="mws-textarea"
+          rows={2}
+          placeholder="Specification, code snippet, or schema notes"
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+        />
+        <button
+          type="button"
+          className="mws-insp-add"
+          disabled={saving || !title.trim()}
+          onClick={handleAttach}
+        >
+          {saving ? "Attaching…" : "+ Attach context"}
         </button>
       </div>
     </div>

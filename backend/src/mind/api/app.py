@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from mind.api.actions import router as actions_router
 from mind.api.auth import router as auth_router
+from mind.api.context_registry import router as context_registry_router
 from mind.api.designs import router as designs_router
 from mind.api.errors import register_exception_handlers
 from mind.api.flows import router as flows_router
@@ -17,6 +18,7 @@ from mind.api.projects import router as projects_router
 from mind.api.proposals import router as proposals_router
 from mind.api.verification import analysis_router
 from mind.api.verification import router as verification_router
+from mind.api.workspace_planning import router as workspace_planning_router
 from mind.api.workspaces import router as workspaces_router
 from mind.config import Settings, get_settings
 from mind.inference.adapters import build_configured_providers
@@ -82,6 +84,8 @@ def create_app(
     app.include_router(designs_router)
     app.include_router(flows_router)
     app.include_router(actions_router)
+    app.include_router(context_registry_router)
+    app.include_router(workspace_planning_router)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:

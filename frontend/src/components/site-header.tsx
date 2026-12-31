@@ -71,7 +71,7 @@ export function SiteHeader({ onGetStarted }: { onGetStarted: () => void }) {
 
         <div className="site-header-actions">
           <Link href="/login" className="header-signin">
-            Sign in
+            Login
           </Link>
           <button
             type="button"

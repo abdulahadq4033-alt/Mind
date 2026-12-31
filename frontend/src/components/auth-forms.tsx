@@ -228,8 +228,8 @@ export function LoginForm() {
     <>
       <div className="auth-head">
         <p className="eyebrow">WELCOME BACK</p>
-        <h1 className="auth-title">Welcome back.</h1>
-        <p className="auth-lede">Sign in to your engineering workspace.</p>
+        <h1 className="auth-title">Login</h1>
+        <p className="auth-lede">Log in to your engineering workspace.</p>
       </div>
 
       <GoogleButton
@@ -327,7 +327,7 @@ export function LoginForm() {
             </>
           ) : (
             <>
-              Sign in
+              Login
               <Icon name="arrow-right" size={16} />
             </>
           )}
