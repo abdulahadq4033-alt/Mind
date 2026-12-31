@@ -77,7 +77,10 @@ def test_planning_ingest_endpoint(pg_factory: sessionmaker[Session]) -> None:
         inference_router=router,
     )
 
+    from tests.contract.conftest import authenticate_test_client
+
     with TestClient(app) as client:
+        authenticate_test_client(client)
         ws = client.post("/api/v1/workspaces", json={"name": "Ingest WS"}).json()
         proj = client.post(
             f"/api/v1/workspaces/{ws['id']}/projects",

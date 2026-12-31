@@ -9,9 +9,10 @@ from sqlalchemy.orm import Session
 from mind.domain.errors import InvalidStateError, NotFoundError, ValidationFailedError
 from mind.inference.routing import StaticRouter
 from mind.ingestion.converter import IngestedDocument, convert_document_to_markdown
+from mind.intelligence.retrieval import SemanticRetrievalService
 from mind.planning.capabilities import CapabilityName, select_capabilities
 from mind.planning.orchestrator import PlanningOrchestrator
-from mind.repositories.models import PlanningSession, Project
+from mind.repositories.models import ArchitectureFinding, PlanningSession, Project
 from mind.repositories.planning_sessions import PlanningSessionRepository
 from mind.repositories.projects import ProjectRepository
 
@@ -50,6 +51,26 @@ class PlanningHarnessService:
             requested=requested_capabilities,
         )
 
+        intel_log: list[dict[str, object]] = []
+        try:
+            hits = SemanticRetrievalService(self._session).search(
+                workspace_id=workspace_id,
+                project_id=project.id,
+                query=cleaned_obj[:300],
+                top_k=5,
+                use_reranker=False,
+            )
+            if hits.get("results"):
+                intel_log.append(
+                    {
+                        "step": "project_intelligence_retrieval",
+                        "total_indexed_chunks": hits.get("total_indexed_chunks", 0),
+                        "top_files": [r["file_path"] for r in hits["results"][:5]],
+                    }
+                )
+        except Exception:
+            pass
+
         planning_session = PlanningSession(
             project_id=project.id,
             objective=cleaned_obj,
@@ -58,7 +79,7 @@ class PlanningHarnessService:
             selected_capabilities=[c.value for c in selected],
             completed_capabilities=[],
             draft_operations=[],
-            execution_log=[],
+            execution_log=intel_log,
         )
         self._sessions.add(planning_session)
         self._session.commit()

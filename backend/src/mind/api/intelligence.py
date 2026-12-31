@@ -28,6 +28,14 @@ class IndexDirectoryRequest(BaseModel):
     full_reindex: bool = False
 
 
+class TelemetryRequest(BaseModel):
+    """Request payload to record opt-in development telemetry."""
+
+    entity_key: str = Field(min_length=1, max_length=200)
+    features: dict[str, Any] = Field(default_factory=dict)
+    outcome_label: str | None = Field(default=None, max_length=64)
+
+
 @router.get("/status")
 def intelligence_status(
     workspace_id: uuid.UUID,
@@ -108,3 +116,25 @@ def get_risk_assessment(
     return PredictiveMLService(session).get_risk_assessment(
         workspace_id=workspace_id, project_id=project_id
     )
+
+
+@router.post("/telemetry")
+def record_telemetry(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    payload: TelemetryRequest,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Record opt-in development telemetry for future predictive ML training."""
+    row = PredictiveMLService(session).record_telemetry(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        entity_key=payload.entity_key,
+        features=payload.features,
+        outcome_label=payload.outcome_label,
+    )
+    return {
+        "id": str(row.id),
+        "entity_key": row.entity_key,
+        "outcome_label": row.outcome_label,
+    }
