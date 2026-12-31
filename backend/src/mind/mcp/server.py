@@ -41,6 +41,7 @@ from mind.repositories.projects import ProjectRepository
 from mind.services.actions import ActionService
 from mind.services.context_registry import ContextRegistryService
 from mind.services.graph import GraphReadService
+from mind.services.infrastructure import InfrastructureService
 from mind.intelligence.architecture_analysis import CodeArchitectureAnalyzer
 from mind.intelligence.datasets import DatasetRegistryService
 from mind.intelligence.indexing import RepositoryIndexer
@@ -848,6 +849,100 @@ def create_mcp_server(
                     },
                     project.current_revision,
                 )
+        except ValueError:
+            return _err("VALIDATION_ERROR", "Invalid project_id UUID.")
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_infrastructure_blueprint(project_id: str) -> CallToolResult:
+        """Retrieve the project's persisted infrastructure blueprint and topology analysis."""
+        try:
+            pid = uuid.UUID(project_id)
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=pid, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(pid)
+                assert project is not None
+                bp = InfrastructureService(session).get_blueprint(
+                    workspace_id=ws_id, project_id=pid
+                )
+                return _ok(bp, project.current_revision)
+        except ValueError:
+            return _err("VALIDATION_ERROR", "Invalid project_id UUID.")
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def list_infrastructure_components(project_id: str) -> CallToolResult:
+        """List infrastructure components for a project."""
+        try:
+            pid = uuid.UUID(project_id)
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=pid, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(pid)
+                assert project is not None
+                bp = InfrastructureService(session).get_blueprint(
+                    workspace_id=ws_id, project_id=pid
+                )
+                return _ok({"components": bp["resources"]}, project.current_revision)
+        except ValueError:
+            return _err("VALIDATION_ERROR", "Invalid project_id UUID.")
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_infrastructure_dependencies(
+        project_id: str, component_id: str | None = None
+    ) -> CallToolResult:
+        """Retrieve infrastructure connections and single-point-of-failure analysis."""
+        try:
+            pid = uuid.UUID(project_id)
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=pid, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(pid)
+                assert project is not None
+                bp = InfrastructureService(session).get_blueprint(
+                    workspace_id=ws_id, project_id=pid
+                )
+                conns = bp["connections"]
+                if component_id:
+                    conns = [
+                        c
+                        for c in conns
+                        if c.get("source") == component_id or c.get("target") == component_id
+                    ]
+                return _ok(
+                    {"connections": conns, "analysis": bp["analysis"]},
+                    project.current_revision,
+                )
+        except ValueError:
+            return _err("VALIDATION_ERROR", "Invalid project_id UUID.")
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def generate_infrastructure_config(
+        project_id: str, target: str = "docker-compose"
+    ) -> CallToolResult:
+        """Generate validated IaC configuration (docker-compose, nginx, env) with secret placeholders."""
+        try:
+            pid = uuid.UUID(project_id)
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=pid, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(pid)
+                assert project is not None
+                iac = InfrastructureService(session).generate_iac(
+                    workspace_id=ws_id, project_id=pid, target=target
+                )
+                return _ok(iac, project.current_revision)
         except ValueError:
             return _err("VALIDATION_ERROR", "Invalid project_id UUID.")
         except MindError as exc:
