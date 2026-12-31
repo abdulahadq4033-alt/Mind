@@ -137,15 +137,27 @@ function makeColumn(
 export function deriveSchema(plan: ProjectPlan): DatabaseSchema {
   const tables: SchemaTable[] = [];
   const relationships: SchemaRelationship[] = [];
+  const planTables = Array.isArray(plan?.tables) ? plan.tables : [];
 
-  plan.tables.forEach((spec, tableIndex) => {
-    const tableId = `tbl-${slugIdent(spec.name)}`;
-    const columns = spec.columns.map((column, index) =>
-      makeColumn(tableId, column, index),
-    );
+  planTables.forEach((spec, tableIndex) => {
+    const rawSpec = spec as unknown as {
+      name?: unknown;
+      columns?: unknown;
+      fields?: unknown;
+    };
+    const name = typeof rawSpec?.name === "string" && rawSpec.name.trim() ? rawSpec.name : `table_${tableIndex + 1}`;
+    const rawCols = Array.isArray(rawSpec?.columns)
+      ? rawSpec.columns
+      : Array.isArray(rawSpec?.fields)
+        ? rawSpec.fields
+        : [];
+    const tableId = `tbl-${slugIdent(name)}`;
+    const columns = rawCols
+      .filter((col): col is string => typeof col === "string" && col.trim().length > 0)
+      .map((column, index) => makeColumn(tableId, column, index));
     tables.push({
       id: tableId,
-      name: slugIdent(spec.name),
+      name: slugIdent(name),
       x: (tableIndex % 3) * 340,
       y: Math.floor(tableIndex / 3) * 330,
       columns,
@@ -188,15 +200,17 @@ export function deriveSchema(plan: ProjectPlan): DatabaseSchema {
 }
 
 export function normalizeSchema(schema: DatabaseSchema): DatabaseSchema {
+  const rawTables = Array.isArray(schema?.tables) ? schema.tables : [];
+  const rawRels = Array.isArray(schema?.relationships) ? schema.relationships : [];
   return {
-    tables: schema.tables.map((table) => ({
+    tables: rawTables.map((table) => ({
       ...table,
-      columns: table.columns.map((column) => ({
+      columns: (Array.isArray(table.columns) ? table.columns : []).map((column) => ({
         ...column,
         defaultValue: column.defaultValue ?? "",
       })),
     })),
-    relationships: schema.relationships.map((relationship) => ({
+    relationships: rawRels.map((relationship) => ({
       ...relationship,
       childColumnId: relationship.childColumnId ?? null,
       cardinality: relationship.cardinality ?? "1:N",

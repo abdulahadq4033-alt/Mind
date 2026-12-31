@@ -89,10 +89,15 @@ def test_guest_demo_onboarding_and_workspace_isolation(pg_factory: sessionmaker[
     demo_ws_id = body["workspace"]["id"]
     assert demo_ws_id != private_ws_id
 
-    # 4. Demo projects load without Authentication required error.
+    # 4. Demo projects load without Authentication required error, and plan tables have `columns`.
     projs = guest_client.get(f"/api/v1/workspaces/{demo_ws_id}/projects")
     assert projs.status_code == 200
-    assert len(projs.json()["items"]) >= 2
+    items = projs.json()["items"]
+    assert len(items) >= 2
+    for proj in items:
+        plan = (proj.get("workspace_state") or {}).get("plan") or {}
+        for tbl in plan.get("tables") or []:
+            assert isinstance(tbl.get("columns"), list)
 
     # 5. Repeat call does NOT duplicate sample projects.
     ok_resp_2 = guest_client.post(

@@ -86,13 +86,13 @@ def _sample_mern_state(project_id: uuid.UUID) -> dict[str, Any]:
         ],
         "plan": {
             "endpoints": [
-                {"id": "ep1", "method": "POST", "path": "/api/auth/register", "summary": "Register user"},
-                {"id": "ep2", "method": "POST", "path": "/api/auth/login", "summary": "Login & issue JWT"},
-                {"id": "ep3", "method": "GET", "path": "/api/tasks", "summary": "List & filter user tasks"},
+                {"method": "POST", "path": "/api/auth/register", "auth": "Public", "purpose": "Register user"},
+                {"method": "POST", "path": "/api/auth/login", "auth": "Public", "purpose": "Login & issue JWT"},
+                {"method": "GET", "path": "/api/tasks", "auth": "JWT Bearer", "purpose": "List & filter user tasks"},
             ],
             "tables": [
-                {"id": "tb1", "name": "users", "fields": ["id", "name", "email", "passwordHash"]},
-                {"id": "tb2", "name": "tasks", "fields": ["id", "ownerId", "title", "status", "priority"]},
+                {"name": "users", "purpose": "Registered user accounts", "columns": ["id", "name", "email", "password_hash"]},
+                {"name": "tasks", "purpose": "User-scoped Kanban tasks", "columns": ["id", "user_id", "title", "status", "priority"]},
             ],
             "security": ["JWT bearer authentication", "User-scoped task queries"],
             "infrastructure": [],
@@ -162,8 +162,27 @@ def ensure_demo_workspace_seeded(session: Session, user: User) -> Workspace:
     else:
         workspace = ws_repo.create(name=DEMO_WORKSPACE_NAME, owner_id=user.id)
 
-    existing_projects, _ = proj_repo.list_page(workspace_id=workspace.id, limit=1)
+    existing_projects, _ = proj_repo.list_page(workspace_id=workspace.id, limit=10)
     if existing_projects:
+        # Repair any earlier demo seed that stored `fields` instead of `columns` in plan.tables.
+        repaired = False
+        for proj in existing_projects:
+            state = dict(proj.workspace_state or {})
+            plan = state.get("plan")
+            if isinstance(plan, dict) and isinstance(plan.get("tables"), list):
+                new_tables = []
+                changed = False
+                for tbl in plan["tables"]:
+                    if isinstance(tbl, dict) and "columns" not in tbl and isinstance(tbl.get("fields"), list):
+                        new_tables.append({**tbl, "columns": tbl["fields"]})
+                        changed = True
+                    else:
+                        new_tables.append(tbl)
+                if changed:
+                    proj.workspace_state = {**state, "plan": {**plan, "tables": new_tables}}
+                    repaired = True
+        if repaired:
+            session.flush()
         return workspace
 
     mern_proj = proj_repo.create(

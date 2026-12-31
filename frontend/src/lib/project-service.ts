@@ -88,9 +88,23 @@ export async function resolveWorkspaceId(userId: string): Promise<string> {
   return created.id;
 }
 
+function normalizePlan(rawPlan: unknown): ProjectPlan {
+  const record =
+    rawPlan && typeof rawPlan === "object" && !Array.isArray(rawPlan)
+      ? (rawPlan as Partial<ProjectPlan>)
+      : {};
+  return {
+    endpoints: Array.isArray(record.endpoints) ? record.endpoints : [],
+    tables: Array.isArray(record.tables) ? record.tables : [],
+    security: Array.isArray(record.security) ? record.security : [],
+    infrastructure: Array.isArray(record.infrastructure) ? record.infrastructure : [],
+    docs: Array.isArray(record.docs) ? record.docs : [],
+  };
+}
+
 function toFrontendProject(raw: BackendProject): Project {
   const state = (raw.workspace_state ?? {}) as Partial<Project>;
-  const plan = (state.plan ?? EMPTY_PLAN) as ProjectPlan;
+  const plan = normalizePlan(state.plan);
   const schema = state.schema ? normalizeSchema(state.schema) : deriveSchema(plan);
   const now = new Date().toISOString();
 
@@ -162,6 +176,12 @@ export const projectService = {
     const list = await apiRequest<BackendProjectList>(
       `/api/v1/workspaces/${workspaceId}/projects?limit=100`,
     );
+    if (!list || !Array.isArray(list.items)) {
+      throw new ApiError("Unexpected project list response from Mind backend.", {
+        status: 502,
+        code: "invalid_response",
+      });
+    }
     return list.items
       .map(toFrontendProject)
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
@@ -297,6 +317,12 @@ export const projectService = {
     const list = await apiRequest<BackendActivityList>(
       `/api/v1/workspaces/${workspaceId}/projects/activity?limit=${limit}`,
     );
+    if (!list || !Array.isArray(list.items)) {
+      throw new ApiError("Unexpected activity response from Mind backend.", {
+        status: 502,
+        code: "invalid_response",
+      });
+    }
     return list.items.map((item) => ({
       id: item.id,
       projectId: item.project_id,
