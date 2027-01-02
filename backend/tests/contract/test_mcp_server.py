@@ -125,6 +125,9 @@ def test_mcp_tool_surface_and_cross_agent_workflow(
         "list_infrastructure_components",
         "get_infrastructure_dependencies",
         "generate_infrastructure_config",
+        "list_github_integrations",
+        "get_github_integration",
+        "get_design_context",
     }
 
     prompts = asyncio.run(mcp.list_prompts())

@@ -545,3 +545,261 @@ class OpenSourceService:
                 "note": f"Grounded in {len(excerpts)} retrieved files at {commit_sha[:7]}.",
             },
         }
+
+    def _collect_approved_integration_entries(
+        self, *, workspace_id: uuid.UUID, project_id: uuid.UUID
+    ) -> list[dict[str, Any]]:
+        """Collect approved open-source integrations from relational proposals and workspace_state."""
+        project = self._projects.get_by_id(workspace_id=workspace_id, project_id=project_id)
+        if project is None:
+            raise NotFoundError("Project not found.", details={"project_id": str(project_id)})
+
+        proposals = [
+            p
+            for p in self._repo.list_integration_proposals(project_id=project_id, kind="opensource")
+            if p.status == "approved"
+        ]
+        entries: list[dict[str, Any]] = []
+        seen_refs: set[str] = set()
+        for p in proposals:
+            payload = dict(p.proposal_payload or {})
+            repo_info = payload.get("repository") or payload.get("source") or {}
+            owner = str(repo_info.get("owner") or "").strip()
+            repo = str(repo_info.get("repo") or "").strip()
+            commit_sha = str(repo_info.get("commitSha") or repo_info.get("commit_sha") or "").strip()
+            source_ref = p.source_ref or (f"{owner}/{repo}@{commit_sha[:7]}" if owner and repo else str(p.id))
+            seen_refs.add(source_ref)
+            entries.append(
+                {
+                    "id": str(p.id),
+                    "source_ref": source_ref,
+                    "status": p.status,
+                    "decided_at": p.decided_at.isoformat() if p.decided_at else None,
+                    "payload": payload,
+                }
+            )
+
+        state = dict(project.workspace_state or {})
+        for raw in state.get("openSourceIntegrations") or []:
+            if not isinstance(raw, dict):
+                continue
+            repo_info = raw.get("repository") or raw.get("source") or {}
+            owner = str(repo_info.get("owner") or "").strip()
+            repo = str(repo_info.get("repo") or "").strip()
+            commit_sha = str(repo_info.get("commitSha") or repo_info.get("commit_sha") or "").strip()
+            source_ref = f"{owner}/{repo}@{commit_sha[:7]}" if owner and repo else str(raw.get("id") or "")
+            if source_ref in seen_refs:
+                continue
+            seen_refs.add(source_ref)
+            entries.append(
+                {
+                    "id": str(raw.get("id") or source_ref),
+                    "source_ref": source_ref,
+                    "status": "approved",
+                    "decided_at": raw.get("appliedAt"),
+                    "payload": raw,
+                }
+            )
+        return entries
+
+    def list_approved_integrations(
+        self, *, workspace_id: uuid.UUID, project_id: uuid.UUID
+    ) -> dict[str, Any]:
+        """List approved GitHub repository integrations and selected components for a project."""
+        entries = self._collect_approved_integration_entries(
+            workspace_id=workspace_id, project_id=project_id
+        )
+        imports = self._repo.list_repo_imports(project_id=project_id)
+        items: list[dict[str, Any]] = []
+        for entry in entries:
+            payload = entry["payload"]
+            repo_info = payload.get("repository") or payload.get("source") or {}
+            files = payload.get("files") if isinstance(payload.get("files"), list) else []
+            items.append(
+                {
+                    "id": entry["id"],
+                    "source_ref": entry["source_ref"],
+                    "status": entry["status"],
+                    "decided_at": entry["decided_at"],
+                    "repository": {
+                        "owner": repo_info.get("owner"),
+                        "repo": repo_info.get("repo"),
+                        "full_name": repo_info.get("fullName")
+                        or f"{repo_info.get('owner', '')}/{repo_info.get('repo', '')}",
+                        "url": repo_info.get("url"),
+                        "branch": repo_info.get("branch"),
+                        "commit_sha": repo_info.get("commitSha") or repo_info.get("commit_sha"),
+                    },
+                    "license": payload.get("license") or {},
+                    "selected": payload.get("selected") or [],
+                    "requirements": payload.get("requirements") or {},
+                    "file_count": len(files),
+                    "file_paths": [
+                        f.get("sourcePath") or f.get("targetPath")
+                        for f in files
+                        if isinstance(f, dict)
+                    ],
+                }
+            )
+        return {
+            "project_id": str(project_id),
+            "integrations": items,
+            "count": len(items),
+            "repository_imports": [
+                {
+                    "id": str(imp.id),
+                    "owner": imp.owner,
+                    "repo": imp.repo,
+                    "commit_sha": imp.commit_sha,
+                    "license_spdx": imp.license_spdx,
+                    "created_at": imp.created_at.isoformat() if imp.created_at else None,
+                }
+                for imp in imports
+            ],
+        }
+
+    def _resolve_relative_import_path(self, source_path: str, spec: str) -> list[str]:
+        parts = source_path.split("/")[:-1]
+        for seg in spec.split("/"):
+            if not seg or seg == ".":
+                continue
+            if seg == "..":
+                if parts:
+                    parts.pop()
+            else:
+                parts.append(seg)
+        base = "/".join(parts)
+        if not base:
+            return []
+        if re.search(r"\.[a-z0-9]+$", base, re.IGNORECASE):
+            return [base]
+        return [
+            f"{base}.js",
+            f"{base}.jsx",
+            f"{base}.ts",
+            f"{base}.tsx",
+            f"{base}/index.js",
+            f"{base}/index.jsx",
+            f"{base}/index.ts",
+            f"{base}/index.tsx",
+        ]
+
+    def get_approved_integration(
+        self,
+        *,
+        workspace_id: uuid.UUID,
+        project_id: uuid.UUID,
+        integration_id: str | None = None,
+        source_ref: str | None = None,
+        resolve_missing_deps: bool = True,
+    ) -> dict[str, Any]:
+        """Retrieve full source code, dependencies, and provenance for an approved GitHub integration."""
+        entries = self._collect_approved_integration_entries(
+            workspace_id=workspace_id, project_id=project_id
+        )
+        if not entries:
+            raise NotFoundError(
+                "No approved GitHub integrations found for this project.",
+                details={"project_id": str(project_id)},
+            )
+
+        selected_entry: dict[str, Any] | None = None
+        if integration_id:
+            for e in entries:
+                if e["id"] == integration_id or e["payload"].get("id") == integration_id:
+                    selected_entry = e
+                    break
+        elif source_ref:
+            for e in entries:
+                if e["source_ref"] == source_ref or source_ref in e["source_ref"]:
+                    selected_entry = e
+                    break
+        elif len(entries) == 1:
+            selected_entry = entries[0]
+        else:
+            raise ValidationFailedError(
+                "Multiple approved GitHub integrations exist; specify integration_id or source_ref.",
+                details={"available": [e["source_ref"] for e in entries]},
+            )
+
+        if selected_entry is None:
+            raise NotFoundError(
+                "Approved GitHub integration not found.",
+                details={
+                    "integration_id": integration_id,
+                    "source_ref": source_ref,
+                    "available": [e["source_ref"] for e in entries],
+                },
+            )
+
+        payload = dict(selected_entry["payload"])
+        repo_info = payload.get("repository") or payload.get("source") or {}
+        owner = str(repo_info.get("owner") or "").strip()
+        repo = str(repo_info.get("repo") or "").strip()
+        commit_sha = str(repo_info.get("commitSha") or repo_info.get("commit_sha") or "").strip()
+        files = [
+            dict(f)
+            for f in (payload.get("files") or [])
+            if isinstance(f, dict) and (f.get("sourcePath") or f.get("targetPath"))
+        ]
+
+        missing_deps: list[str] = []
+        if resolve_missing_deps and owner and repo and commit_sha and files:
+            existing_sources = {str(f.get("sourcePath") or "") for f in files}
+            repo_slug = f"{owner}-{repo}".lower()
+            queue = list(files)
+            seen_candidates: set[str] = set()
+            while queue and len(files) < 40:
+                cur = queue.pop(0)
+                content = str(cur.get("content") or "")
+                src_path = str(cur.get("sourcePath") or "")
+                if not content or not src_path:
+                    continue
+                specs = re.findall(r"""(?:from|import)\s+['"](\.[^'"]+)['"]""", content)
+                for spec in specs:
+                    for candidate in self._resolve_relative_import_path(src_path, spec):
+                        if candidate in existing_sources or candidate in seen_candidates:
+                            break
+                        seen_candidates.add(candidate)
+                        fetched = self._fetch_github_raw_file(
+                            owner=owner, repo=repo, commit_sha=commit_sha, path=candidate
+                        )
+                        if fetched is not None:
+                            dep_entry = {
+                                "sourcePath": candidate,
+                                "targetPath": f"integrations/{repo_slug}/{candidate}",
+                                "bytes": len(fetched.encode("utf-8")),
+                                "lines": len(fetched.splitlines()),
+                                "truncated": False,
+                                "content": fetched,
+                                "dependencyOf": src_path,
+                            }
+                            files.append(dep_entry)
+                            existing_sources.add(candidate)
+                            queue.append(dep_entry)
+                            break
+                    else:
+                        if spec not in missing_deps:
+                            missing_deps.append(spec)
+
+        return {
+            "id": selected_entry["id"],
+            "source_ref": selected_entry["source_ref"],
+            "status": selected_entry["status"],
+            "decided_at": selected_entry["decided_at"],
+            "repository": {
+                "owner": owner,
+                "repo": repo,
+                "full_name": repo_info.get("fullName") or f"{owner}/{repo}",
+                "url": repo_info.get("url"),
+                "branch": repo_info.get("branch"),
+                "commit_sha": commit_sha,
+            },
+            "license": payload.get("license") or {},
+            "selected": payload.get("selected") or [],
+            "requirements": payload.get("requirements") or {},
+            "files": files,
+            "adaptations": payload.get("adaptations") or [],
+            "notes": payload.get("notes") or [],
+            "missing_dependencies": missing_deps,
+        }

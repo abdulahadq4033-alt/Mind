@@ -645,6 +645,7 @@ export function OpenSourceExplorer({
 
   /* ---------- Proposal / apply state ---------- */
   const [proposal, setProposal] = useState<IntegrationProposal | null>(null);
+  const [proposalRecordId, setProposalRecordId] = useState<string | null>(null);
   const [proposalBusy, setProposalBusy] = useState(false);
   const [proposalError, setProposalError] = useState("");
   const [approving, setApproving] = useState(false);
@@ -1403,6 +1404,9 @@ export function OpenSourceExplorer({
         setImportsOpen(false);
         setAnalysis(next);
         setStage("explorer");
+        if (user?.id) {
+          void openSourceService.persistImport(user.id, project.id, next).catch(() => {});
+        }
         onToast(`Analyzed ${next.repository.fullName} at ${next.commitSha.slice(0, 7)}.`);
       } catch (cause) {
         setAnalyzeError(
@@ -1411,7 +1415,7 @@ export function OpenSourceExplorer({
         setStage("error");
       }
     },
-    [onToast, resetExplorerFor],
+    [onToast, project.id, resetExplorerFor, user?.id],
   );
 
   const submitUrl = (event: FormEvent) => {
@@ -1714,12 +1718,21 @@ export function OpenSourceExplorer({
         existingPaths: existingIntegrationPaths(project),
       });
       setProposal(next);
+      if (user?.id) {
+        const sourceRef = `${analysis.repository.owner}/${analysis.repository.name}@${analysis.commitSha.slice(0, 7)}`;
+        const persisted = await openSourceService
+          .persistProposal(user.id, project.id, sourceRef, next)
+          .catch(() => null);
+        setProposalRecordId(persisted?.id ?? null);
+      } else {
+        setProposalRecordId(null);
+      }
     } catch (cause) {
       setProposalError(errorMessage(cause, "The integration proposal could not be generated."));
     } finally {
       setProposalBusy(false);
     }
-  }, [analysis, selectedIds, includeOptional, profile, project]);
+  }, [analysis, selectedIds, includeOptional, profile, project, user?.id]);
 
   const approveProposal = useCallback(async () => {
     if (!proposal || !analysis) return;
@@ -1728,6 +1741,12 @@ export function OpenSourceExplorer({
     try {
       const result = await onApplyIntegration(proposal, analysis);
       if (result.ok) {
+        if (user?.id && proposalRecordId) {
+          await openSourceService
+            .decideProposal(user.id, project.id, proposalRecordId, "approve")
+            .catch(() => {});
+          setProposalRecordId(null);
+        }
         setApplied({ ok: true, note: result.note });
         onToast(result.note);
         setSelectedIds([]);
@@ -1743,20 +1762,27 @@ export function OpenSourceExplorer({
     } finally {
       setApproving(false);
     }
-  }, [proposal, analysis, onApplyIntegration, onToast]);
+  }, [proposal, analysis, onApplyIntegration, onToast, project.id, proposalRecordId, user?.id]);
 
   const closeProposal = useCallback(() => {
     if (applied?.ok) {
       setProposal(null);
+      setProposalRecordId(null);
       setApplied(null);
       setApplyError("");
       return;
     }
+    if (user?.id && proposalRecordId) {
+      void openSourceService
+        .decideProposal(user.id, project.id, proposalRecordId, "reject")
+        .catch(() => {});
+    }
     setProposal(null);
+    setProposalRecordId(null);
     setApplied(null);
     setApplyError("");
     onToast("Proposal rejected. Nothing was changed.");
-  }, [applied, onToast]);
+  }, [applied, onToast, project.id, proposalRecordId, user?.id]);
 
   const downloadPatch = useCallback(() => {
     if (!proposal) return;

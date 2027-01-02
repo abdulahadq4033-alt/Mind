@@ -182,7 +182,9 @@ export function computeSelectionScope(
       if (imp.dynamic) continue;
       const target = fileByPath.get(imp.target);
       if (!target) continue;
-      if (target.kind !== "code" && target.kind !== "config") continue;
+      const isStyleOrAsset =
+        target.kind === "other" && /\.(css|scss|less|svg|json)$/i.test(target.path);
+      if (target.kind !== "code" && target.kind !== "config" && !isStyleOrAsset) continue;
       if (requiredReasons.has(imp.target)) continue;
       if (requiredReasons.size >= MAX_REQUIRED_FILES) {
         truncatedClosure = true;

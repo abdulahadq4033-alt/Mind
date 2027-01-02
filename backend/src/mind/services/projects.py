@@ -11,6 +11,7 @@ from mind.domain.errors import NotFoundError, ValidationFailedError
 from mind.repositories.models import ActivityEvent, Project
 from mind.repositories.projects import ProjectRepository
 from mind.repositories.workspaces import WorkspaceRepository
+from mind.services.workspace_sync import WorkspaceStateSyncService
 
 _VALID_STATUSES = frozenset({"Active", "Planning", "Review", "Archived"})
 
@@ -57,6 +58,8 @@ class ProjectService:
             category=category,
             workspace_state=workspace_state,
         )
+        if workspace_state:
+            WorkspaceStateSyncService(self._session).sync_project(project)
         self._projects.create_activity(
             workspace_id=workspace_id,
             project_id=project.id,
@@ -133,6 +136,8 @@ class ProjectService:
             workspace_state=workspace_state,
             touch_accessed=touch_accessed,
         )
+        if workspace_state is not None:
+            WorkspaceStateSyncService(self._session).sync_project(updated)
         if activity_message:
             self._projects.create_activity(
                 workspace_id=workspace_id,

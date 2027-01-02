@@ -303,6 +303,11 @@ function Workspace({ projectId }: { projectId: string }) {
       text: string;
       contextLabel?: string;
       pendingRunId?: string;
+      pendingProposal?: {
+        proposal: NonNullable<ReturnType<typeof proposalFromProject>>;
+        note: string;
+        addedWorkspaceId?: string;
+      };
     }>
   >([]);
 
@@ -1572,23 +1577,50 @@ function Workspace({ projectId }: { projectId: string }) {
         return;
       }
       const result = await planningService.refinePlan(proposal, prompt);
+      const existingNodeKeys = new Set(project.items.map((item) => item.id));
+      const newNodes = result.proposal.architecture.nodes.filter(
+        (n) => !existingNodeKeys.has(n.id),
+      );
+      const existingTechNames = new Set(
+        (project.planning?.technologies ?? []).map((t) => t.name.toLowerCase()),
+      );
+      const newTechs = result.proposal.technologies.filter(
+        (t) => !existingTechNames.has(t.name.toLowerCase()),
+      );
+      const affectedIds = new Set<string>();
+      for (const edge of result.proposal.architecture.edges) {
+        if (newNodes.some((n) => n.id === edge.from || n.id === edge.to)) {
+          affectedIds.add(edge.from);
+          affectedIds.add(edge.to);
+        }
+      }
       const added = result.proposal.workspaces.find(
         (workspace) =>
           !(project.workspaces ?? []).some((existing) => existing.id === workspace.id),
       );
-      apply(
-        (previous) => applyRefinedProposal(previous, result.proposal, result.note),
-        { activity: "planning" },
-      );
+      const impactParts = [
+        result.note,
+        newNodes.length > 0 ? `New nodes: ${newNodes.map((n) => n.name).join(", ")}.` : null,
+        newTechs.length > 0 ? `Tech stack additions: ${newTechs.map((t) => t.name).join(", ")}.` : null,
+        affectedIds.size > 0 ? `Affected graph connections: ${affectedIds.size} nodes.` : null,
+        added ? `New workspace module: ${added.name}.` : null,
+      ].filter(Boolean);
       setPlanPrompt("");
-      if (added) {
-        switchView(added.id);
-      }
       setChatMessages((prev) => [
         ...prev,
-        { id: makeId("msg"), role: "assistant", text: result.note, contextLabel: activeContextLabel },
+        {
+          id: makeId("msg"),
+          role: "assistant",
+          text: `${impactParts.join(" ")} Approve to update the project graph and MCP context.`,
+          contextLabel: activeContextLabel,
+          pendingProposal: {
+            proposal: result.proposal,
+            note: result.note,
+            addedWorkspaceId: added?.id,
+          },
+        },
       ]);
-      setPlanNotice({ tone: "info", text: result.note });
+      setPlanNotice({ tone: "info", text: "Review and approve the proposed architecture change in chat." });
     } catch (cause) {
       const errText =
         cause instanceof PlanningServiceError || cause instanceof Error
@@ -2149,6 +2181,59 @@ function Workspace({ projectId }: { projectId: string }) {
                       {msg.role === "user" ? "You" : "Mind"}:
                     </strong>
                     <span>{msg.text}</span>
+                    {msg.pendingProposal && (
+                      <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                        <button
+                          type="button"
+                          className="mws-insp-add"
+                          onClick={() => {
+                            const pending = msg.pendingProposal!;
+                            apply(
+                              (previous) => applyRefinedProposal(previous, pending.proposal, pending.note),
+                              { activity: "planning" },
+                            );
+                            if (pending.addedWorkspaceId) {
+                              switchView(pending.addedWorkspaceId);
+                            }
+                            setChatMessages((prev) =>
+                              prev
+                                .map((m) =>
+                                  m.id === msg.id ? { ...m, pendingProposal: undefined } : m,
+                                )
+                                .concat({
+                                  id: makeId("msg"),
+                                  role: "assistant",
+                                  text: `Approved and persisted: ${pending.note}`,
+                                  contextLabel: activeContextLabel,
+                                }),
+                            );
+                            setPlanNotice({ tone: "info", text: pending.note });
+                          }}
+                        >
+                          Approve & Apply
+                        </button>
+                        <button
+                          type="button"
+                          className="mws-text-action"
+                          onClick={() => {
+                            setChatMessages((prev) =>
+                              prev
+                                .map((m) =>
+                                  m.id === msg.id ? { ...m, pendingProposal: undefined } : m,
+                                )
+                                .concat({
+                                  id: makeId("msg"),
+                                  role: "assistant",
+                                  text: "Proposal rejected. Project graph was not modified.",
+                                  contextLabel: activeContextLabel,
+                                }),
+                            );
+                          }}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
                     {msg.pendingRunId && (
                       <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
                         <button

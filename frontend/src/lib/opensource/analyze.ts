@@ -460,6 +460,17 @@ export async function analyzeRepository(input: AnalyzeInput): Promise<RepoAnalys
   if (licensePath) addIncluded(licensePath, "Text", "license");
   if (readmePath) addIncluded(readmePath, languageForPath(readmePath), "docs");
   for (const file of classified) {
+    if (
+      file.language === "CSS" ||
+      file.language === "SCSS" ||
+      file.language === "Less" ||
+      file.language === "SVG"
+    ) {
+      addIncluded(file.path, file.language, file.kind);
+      if (includedMeta.length >= MAX_FILE_NODES) break;
+    }
+  }
+  for (const file of classified) {
     if (file.path.includes("/")) continue;
     if (file.kind === "manifest" || file.kind === "config" || (file.kind === "other" && /\.(json|ya?ml|toml|ini|cfg)$/i.test(file.path))) {
       if (/^\.env(\.|$)/i.test(file.path) && !/\.(example|sample|template)$/i.test(file.path)) continue;

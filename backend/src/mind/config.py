@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     """Runtime settings validated at application startup."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=("../.env", ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )

@@ -1,12 +1,12 @@
 # Handoff
 
-Last updated: 2027-01-02, implemented and verified one-command Docker Compose deployment for Mind
+Last updated: 2027-01-02, repaired MCP handoff, workspace_state relational sync, GitHub integration source/dependency retrieval, and Polar.sh design implementation
 
 | Field | Value |
 |---|---|
-| Active phase | Docker Compose Deployment & Remote MCP Milestone |
-| Active task | Docker Compose stack verified end-to-end; README updated; awaiting approval to commit and push |
-| Last completed task | Added `backend/Dockerfile` (CPU PyTorch), `frontend/Dockerfile` (Next.js standalone), `.dockerignore`s, `INTERNAL_API_URL` proxy support in `next.config.ts`/`api/plan`, full `docker-compose.yml` (`postgres`, `migrate`, `backend`, `mcp`, `frontend`), fixed `migrations/env.py` SQLAlchemy 2.0 autobegin rollback bug, verified `alembic_version=0014`, health checks, frontend proxy, GraphRAG, and authenticated MCP |
+| Active phase | MCP Handoff, GitHub Integration & Design Implementation Repair |
+| Active task | Completed end-to-end repair, regression tests, and Mini Expense Tracker verification |
+| Last completed task | Added `WorkspaceStateSyncService` (`backend/src/mind/services/workspace_sync.py`), wired into `ProjectService.create_project`/`update_project`, backfilled existing projects including `ff9c59e7-c68f-41ec-889f-56bfb575e2da`; fixed style/asset dependency resolution in `analyze.ts` & `integration.ts` and wired `persistImport`/`persistProposal`/`decideProposal` in `open-source-explorer.tsx`; added `list_github_integrations`, `get_github_integration`, `get_design_context` MCP tools and enriched `get_project_context`; added approval-gated proposal preview in `workspace-page.tsx` and richer import metadata in `codebase-import.ts`; persisted Polar.sh design spec and implemented `ItemForm` + Polar.sh UI in `~/Desktop/mini` |
 | Current branch | `feat/frontend-backend-integration` |
 | Latest commit | See `git log -1` on `feat/frontend-backend-integration` |
 

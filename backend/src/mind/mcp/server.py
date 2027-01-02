@@ -49,8 +49,10 @@ from mind.repositories.projects import ProjectRepository
 from mind.services.actions import ActionService
 from mind.services.context_registry import ContextRegistryService
 from mind.services.context_retrieval import ContextRetrievalService
+from mind.services.designs import DesignService
 from mind.services.graph import GraphReadService
 from mind.services.infrastructure import InfrastructureService
+from mind.services.opensource import OpenSourceService
 from mind.services.project_plan_service import ProjectPlanService
 from mind.services.proposals import ProposalService
 from mind.services.reports import ReportService
@@ -168,6 +170,20 @@ class RequestContextUpdateInput(_StrictModel):
     proposed_content: str = Field(min_length=1, max_length=8000)
     reason: str = Field(min_length=1, max_length=2000)
     idempotency_key: str = Field(min_length=1, max_length=200)
+
+
+class ListGithubIntegrationsInput(_StrictModel):
+    project_id: uuid.UUID
+
+
+class GetGithubIntegrationInput(_StrictModel):
+    project_id: uuid.UUID
+    integration_id: str | None = Field(default=None, max_length=200)
+    source_ref: str | None = Field(default=None, max_length=200)
+
+
+class GetDesignContextInput(_StrictModel):
+    project_id: uuid.UUID
 
 
 def _ok(data: dict[str, Any], revision: int) -> CallToolResult:
@@ -498,6 +514,23 @@ def create_mcp_server(
                 )
                 if plan_ctx is not None:
                     data["project_plan"] = plan_ctx
+                github_integrations = OpenSourceService(
+                    session, github_token=settings.github_token
+                ).list_approved_integrations(workspace_id=ws_id, project_id=req.project_id)
+                data["github_integrations"] = github_integrations
+                design_ctx = DesignService(session).get_project_design_context(
+                    workspace_id=ws_id, project_id=req.project_id
+                )
+                data["design_context"] = design_ctx
+                idx_status = RepositoryIndexer(session).get_status(
+                    workspace_id=ws_id, project_id=req.project_id
+                )
+                data["indexing_status"] = {
+                    "indexed": int(idx_status.get("indexed_file_count", 0)) > 0,
+                    "indexed_file_count": int(idx_status.get("indexed_file_count", 0)),
+                    "chunk_count": int(idx_status.get("chunk_count", 0)),
+                    "languages": idx_status.get("languages", []),
+                }
                 rev = int(data.pop("revision"))
                 node_ids = [n["id"] for n in data["nodes"]]
                 edge_ids = [e["id"] for e in data["edges"]]
@@ -533,9 +566,18 @@ def create_mcp_server(
                     }
                     for e in data["edges"]
                 ]
+                missing_info: list[str] = []
+                if not data["nodes"]:
+                    missing_info.append("Project graph has no approved nodes yet.")
+                if plan_ctx is None:
+                    missing_info.append("No saved project plan exists yet.")
+                if not data["indexing_status"]["indexed"]:
+                    missing_info.append("Local repository files have not been indexed yet (indexed_file_count=0).")
+                if not design_ctx.get("has_design_context"):
+                    missing_info.append("No design specification has been saved for this project yet.")
                 data["uncertainty"] = {
                     "sources_unavailable": [],
-                    "missing_information": [] if data["nodes"] else ["Project graph has no approved nodes yet."],
+                    "missing_information": missing_info,
                     "notes": ["Bounded approved graph context; pending proposals are excluded."],
                 }
                 return _ok(data, rev)
@@ -1350,6 +1392,99 @@ def create_mcp_server(
                 return _ok(iac, project.current_revision)
         except ValueError:
             return _err("VALIDATION_ERROR", "Invalid project_id UUID.")
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def list_github_integrations(project_id: str) -> CallToolResult:
+        """List approved GitHub repository integrations, selected components, and commit provenance."""
+        try:
+            req = ListGithubIntegrationsInput.model_validate({"project_id": project_id})
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(req.project_id)
+                assert project is not None
+                data = OpenSourceService(
+                    session, github_token=settings.github_token
+                ).list_approved_integrations(workspace_id=ws_id, project_id=req.project_id)
+                _audit_mcp_call(
+                    session,
+                    project_id=req.project_id,
+                    tool_name="list_github_integrations",
+                    details={"count": data["count"]},
+                )
+                return _ok(data, project.current_revision)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_github_integration(
+        project_id: str,
+        integration_id: str | None = None,
+        source_ref: str | None = None,
+    ) -> CallToolResult:
+        """Retrieve an approved GitHub integration's actual source code, dependencies, and license."""
+        try:
+            req = GetGithubIntegrationInput.model_validate(
+                {
+                    "project_id": project_id,
+                    "integration_id": integration_id,
+                    "source_ref": source_ref,
+                }
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(req.project_id)
+                assert project is not None
+                data = OpenSourceService(
+                    session, github_token=settings.github_token
+                ).get_approved_integration(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    integration_id=req.integration_id,
+                    source_ref=req.source_ref,
+                )
+                _audit_mcp_call(
+                    session,
+                    project_id=req.project_id,
+                    tool_name="get_github_integration",
+                    details={"source_ref": data["source_ref"], "files": len(data["files"])},
+                )
+                return _ok(data, project.current_revision)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_design_context(project_id: str) -> CallToolResult:
+        """Retrieve persisted UI/UX design specifications, tokens, and approved design proposals."""
+        try:
+            req = GetDesignContextInput.model_validate({"project_id": project_id})
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(req.project_id)
+                assert project is not None
+                data = DesignService(session).get_project_design_context(
+                    workspace_id=ws_id, project_id=req.project_id
+                )
+                _audit_mcp_call(
+                    session,
+                    project_id=req.project_id,
+                    tool_name="get_design_context",
+                    details={"has_design_context": data["has_design_context"]},
+                )
+                return _ok(data, project.current_revision)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
         except MindError as exc:
             return _map_mind_error(exc)
 

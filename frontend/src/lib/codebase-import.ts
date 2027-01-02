@@ -52,6 +52,9 @@ export type ImportAnalysis = {
   concerns: string[];
   uncertain: string[];
   techStack: Array<{ name: string; role: string; reason: string }>;
+  stylingSystem?: string[];
+  routes?: string[];
+  sampleFiles?: Array<{ path: string; excerpt: string }>;
   repository?: {
     url: string;
     fullName: string;
@@ -437,6 +440,34 @@ export function analyzeLocalCodebase(
   const sourceRoot = topSegment(clean[0]?.path ?? "");
   const description = `Imported from ${sourceName}${sourceRoot ? ` (${sourceRoot})` : ""}: ${clean.length} files, ${languages.length} languages${frameworks.length ? `, ${frameworks.slice(0, 3).join(", ")}` : ""}.`;
 
+  const stylingSystem: string[] = [];
+  if (frameworks.some((f) => /tailwind/i.test(f))) stylingSystem.push("Tailwind CSS");
+  if (clean.some((f) => /\.module\.css$/i.test(f.path))) stylingSystem.push("CSS Modules");
+  if (clean.some((f) => /\.scss$/i.test(f.path))) stylingSystem.push("SCSS");
+  if (clean.some((f) => /\.css$/i.test(f.path)) && stylingSystem.length === 0) {
+    stylingSystem.push("CSS");
+  }
+
+  const routes = clean
+    .map((f) => f.path)
+    .filter((p) => /(^|\/)(pages|app|routes)\/.+\.(tsx|ts|jsx|js)$/i.test(p))
+    .slice(0, 20);
+
+  const sampleFiles: Array<{ path: string; excerpt: string }> = [];
+  let sampleBytes = 0;
+  for (const item of clean) {
+    if (!item.text) continue;
+    if (sampleFiles.length >= 12 || sampleBytes >= 20_000) break;
+    const isImportant =
+      /package\.json$|pyproject\.toml$|requirements\.txt$|next\.config\.|vite\.config\.|layout\.tsx$|page\.tsx$|app\.(tsx|jsx|js|py)$|index\.(tsx|jsx|js)$/i.test(
+        item.path,
+      );
+    if (!isImportant) continue;
+    const excerpt = item.text.slice(0, 2000);
+    sampleFiles.push({ path: item.path, excerpt });
+    sampleBytes += excerpt.length;
+  }
+
   return {
     source: "local",
     name: sourceName,
@@ -454,6 +485,9 @@ export function analyzeLocalCodebase(
     concerns,
     uncertain,
     techStack,
+    stylingSystem,
+    routes,
+    sampleFiles,
   };
 }
 
@@ -741,6 +775,8 @@ export function proposalFromImport(
       { key: "Files", value: String(analysis.fileCount) },
       { key: "Languages", value: analysis.languages.map((entry) => entry.name).join(", ") || "none detected" },
       { key: "Frameworks", value: analysis.frameworks.join(", ") || "none detected" },
+      ...(analysis.stylingSystem?.length ? [{ key: "Styling", value: analysis.stylingSystem.join(", ") }] : []),
+      ...(analysis.routes?.length ? [{ key: "Routes", value: `${analysis.routes.length} detected` }] : []),
     ],
     [
       {
@@ -748,6 +784,8 @@ export function proposalFromImport(
         title: "Import analysis",
         body: [
           `Confirmed components: ${analysis.components.filter((component) => component.level === "confirmed").length}. Inferred: ${analysis.components.filter((component) => component.level === "inferred").length}.`,
+          ...(analysis.routes?.length ? [`Routes: ${analysis.routes.slice(0, 10).join(", ")}`] : []),
+          ...(analysis.sampleFiles?.length ? [`Key files captured: ${analysis.sampleFiles.map((f) => f.path).join(", ")}`] : []),
           ...(analysis.concerns.length ? [`Concerns: ${analysis.concerns.join(" ")}`] : []),
           ...(analysis.uncertain.length ? [`Needs confirmation: ${analysis.uncertain.join(" ")}`] : []),
         ].join("\n"),

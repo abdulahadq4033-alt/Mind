@@ -155,6 +155,18 @@ class IntegrationRepository:
         )
         return list(self._session.scalars(stmt))
 
+    def list_designs_for_project(self, *, project_id: uuid.UUID) -> list[DesignRecordModel]:
+        """List all non-archived design records for a project."""
+        stmt = (
+            select(DesignRecordModel)
+            .where(
+                DesignRecordModel.project_id == project_id,
+                DesignRecordModel.archived.is_(False),
+            )
+            .order_by(DesignRecordModel.updated_at.desc())
+        )
+        return list(self._session.scalars(stmt))
+
     def update_design(
         self,
         record: DesignRecordModel,

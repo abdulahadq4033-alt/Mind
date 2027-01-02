@@ -114,6 +114,54 @@ class DesignService:
         self._session.commit()
         return updated
 
+    def get_project_design_context(
+        self, *, workspace_id: uuid.UUID, project_id: uuid.UUID
+    ) -> dict[str, Any]:
+        """Return persisted design specs and approved design proposals for a project."""
+        project = self._projects.get_by_id(workspace_id=workspace_id, project_id=project_id)
+        if project is None:
+            raise NotFoundError("Project not found.", details={"project_id": str(project_id)})
+
+        records = self._repo.list_designs_for_project(project_id=project_id)
+        proposals = [
+            p
+            for p in self._repo.list_integration_proposals(project_id=project_id, kind="design")
+            if p.status == "approved"
+        ]
+        state = dict(project.workspace_state or {})
+        ws_designs = state.get("designImports") if isinstance(state.get("designImports"), list) else []
+
+        designs = [
+            {
+                "id": str(r.id),
+                "name": r.name,
+                "kind": r.kind,
+                "spec": r.spec_payload,
+                "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+            }
+            for r in records
+        ]
+        approved_proposals = [
+            {
+                "id": str(p.id),
+                "source_ref": p.source_ref,
+                "proposal": p.proposal_payload,
+                "decided_at": p.decided_at.isoformat() if p.decided_at else None,
+            }
+            for p in proposals
+        ]
+        has_design = bool(designs or approved_proposals or ws_designs)
+        return {
+            "project_id": str(project_id),
+            "has_design_context": has_design,
+            "designs": designs,
+            "approved_design_proposals": approved_proposals,
+            "workspace_design_imports": ws_designs,
+            "missing_information": (
+                [] if has_design else ["No persisted design specification found for this project."]
+            ),
+        }
+
     def delete_design(
         self,
         *,
@@ -186,3 +234,51 @@ class DesignService:
         )
         self._session.commit()
         return updated
+
+    def get_project_design_context(
+        self, *, workspace_id: uuid.UUID, project_id: uuid.UUID
+    ) -> dict[str, Any]:
+        """Return persisted design specs and approved design proposals for a project."""
+        project = self._projects.get_by_id(workspace_id=workspace_id, project_id=project_id)
+        if project is None:
+            raise NotFoundError("Project not found.", details={"project_id": str(project_id)})
+
+        records = self._repo.list_designs_for_project(project_id=project_id)
+        proposals = [
+            p
+            for p in self._repo.list_integration_proposals(project_id=project_id, kind="design")
+            if p.status == "approved"
+        ]
+        state = dict(project.workspace_state or {})
+        ws_designs = state.get("designImports") if isinstance(state.get("designImports"), list) else []
+
+        designs = [
+            {
+                "id": str(r.id),
+                "name": r.name,
+                "kind": r.kind,
+                "spec": r.spec_payload,
+                "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+            }
+            for r in records
+        ]
+        approved_proposals = [
+            {
+                "id": str(p.id),
+                "source_ref": p.source_ref,
+                "proposal": p.proposal_payload,
+                "decided_at": p.decided_at.isoformat() if p.decided_at else None,
+            }
+            for p in proposals
+        ]
+        has_design = bool(designs or approved_proposals or ws_designs)
+        return {
+            "project_id": str(project_id),
+            "has_design_context": has_design,
+            "designs": designs,
+            "approved_design_proposals": approved_proposals,
+            "workspace_design_imports": ws_designs,
+            "missing_information": (
+                [] if has_design else ["No persisted design specification found for this project."]
+            ),
+        }
