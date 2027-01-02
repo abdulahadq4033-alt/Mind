@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import ipaddress
 import re
 import socket
@@ -109,10 +110,204 @@ def fetch_public_website_html(raw_url: str, *, max_bytes: int = 512_000) -> tupl
 
 
 class WebsiteDesignAdapter:
-    """Morph-inspired website extractor: Playwright multi-viewport if available, SSRF-safe HTML fallback."""
+    """Morph-inspired website extractor: Playwright multi-viewport computed CSS + SSRF-safe HTML fallback."""
+
+    def __init__(self) -> None:
+        self.last_screenshots: list[tuple[str, bytes]] = []
+
+    def _extract_with_playwright(self, safe_url: str, *, name: str = "") -> DesignSpecV2:
+        from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+
+        self.last_screenshots = []
+        viewports = [
+            ("desktop", "Desktop", 1440, 900),
+            ("tablet", "Tablet", 768, 1024),
+            ("mobile", "Mobile", 390, 844),
+        ]
+        computed_samples: list[dict[str, Any]] = []
+        responsive_specs: list[DesignResponsiveSpec] = []
+        page_title = ""
+        final_url = safe_url
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                context = browser.new_context(viewport={"width": 1440, "height": 900})
+
+                def _ssrf_guard(route: Any) -> None:
+                    req_url = str(route.request.url)
+                    if req_url.startswith(("data:", "blob:")):
+                        route.continue_()
+                        return
+                    try:
+                        assert_safe_public_url(req_url)
+                        route.continue_()
+                    except ValidationFailedError:
+                        route.abort()
+
+                context.route("**/*", _ssrf_guard)
+                page = context.new_page()
+                page.goto(safe_url, wait_until="domcontentloaded", timeout=15000)
+                page.wait_for_timeout(800)
+                final_url = page.url or safe_url
+                page_title = page.title() or urlparse(final_url).netloc
+
+                computed_samples = page.evaluate(
+                    """() => {
+                        const selectors = ['body', 'header', 'nav', 'main', 'h1', 'h2', 'button', 'a', 'input', 'footer'];
+                        const out = [];
+                        for (const sel of selectors) {
+                            const el = document.querySelector(sel);
+                            if (!el) continue;
+                            const cs = window.getComputedStyle(el);
+                            const r = el.getBoundingClientRect();
+                            out.push({
+                                selector: sel,
+                                backgroundColor: cs.backgroundColor,
+                                color: cs.color,
+                                fontFamily: cs.fontFamily,
+                                fontSize: cs.fontSize,
+                                fontWeight: cs.fontWeight,
+                                borderRadius: cs.borderRadius,
+                                border: cs.border,
+                                padding: cs.padding,
+                                animationName: cs.animationName,
+                                transitionDuration: cs.transitionDuration,
+                                width: Math.round(r.width),
+                                height: Math.round(r.height),
+                            });
+                        }
+                        return out;
+                    }"""
+                )
+
+                for vp_key, vp_label, w, h in viewports:
+                    page.set_viewport_size({"width": w, "height": h})
+                    page.wait_for_timeout(250)
+                    overflow_x = page.evaluate(
+                        "() => document.documentElement.scrollWidth > window.innerWidth"
+                    )
+                    shot = page.screenshot(type="png", full_page=False)
+                    self.last_screenshots.append((f"{vp_key}.png", shot))
+                    responsive_specs.append(
+                        DesignResponsiveSpec(
+                            name=vp_label,
+                            viewport=vp_key,
+                            width=f"{w}px",
+                            behavior=f"Rendered at {w}x{h}; horizontal_overflow={bool(overflow_x)}",
+                            overflow_behavior="overflow-x" if overflow_x else "contained",
+                            evidence="observed",
+                            confidence="high",
+                        )
+                    )
+            finally:
+                browser.close()
+
+        tokens: list[DesignTokenSpec] = []
+        seen_tok: set[tuple[str, str]] = set()
+        components: list[DesignComponentSpec] = []
+        interactions: list[DesignInteractionSpec] = []
+        fonts: list[str] = []
+
+        for idx, sample in enumerate(computed_samples):
+            sel = str(sample.get("selector") or f"el-{idx}")
+            for kind, key in [
+                ("color", "backgroundColor"),
+                ("color", "color"),
+                ("font", "fontFamily"),
+                ("font_size", "fontSize"),
+                ("radius", "borderRadius"),
+            ]:
+                val = str(sample.get(key) or "").strip()
+                if not val or val in {"rgba(0, 0, 0, 0)", "0px", "none"}:
+                    continue
+                tkey = (kind, val)
+                if tkey in seen_tok:
+                    continue
+                seen_tok.add(tkey)
+                if kind == "font":
+                    primary_font = val.split(",")[0].strip().strip("'\"")
+                    if primary_font and primary_font not in fonts:
+                        fonts.append(primary_font)
+                tokens.append(
+                    DesignTokenSpec(
+                        id=f"tok-{sel}-{kind}-{len(tokens)+1}",
+                        kind=kind,
+                        name=f"{sel}-{key}",
+                        value=val,
+                        evidence="observed",
+                        confidence="high",
+                        source_ref=final_url,
+                    )
+                )
+            components.append(
+                DesignComponentSpec(
+                    id=f"cmp-{sel}",
+                    name=sel.upper() if sel in {"h1", "h2"} else sel.title(),
+                    kind=sel,
+                    dimensions={"width": sample.get("width"), "height": sample.get("height")},
+                    styling={
+                        "backgroundColor": sample.get("backgroundColor"),
+                        "color": sample.get("color"),
+                        "borderRadius": sample.get("borderRadius"),
+                        "padding": sample.get("padding"),
+                    },
+                    evidence="observed",
+                    confidence="high",
+                    source_ref=final_url,
+                )
+            )
+            anim = str(sample.get("animationName") or "none")
+            trans = str(sample.get("transitionDuration") or "0s")
+            if anim != "none" or (trans and trans != "0s"):
+                interactions.append(
+                    DesignInteractionSpec(
+                        name=f"{sel}-motion",
+                        trigger="render-or-hover",
+                        behavior=f"Computed animation={anim}, transition={trans}",
+                        evidence="observed",
+                        confidence="high",
+                        source_ref=final_url,
+                    )
+                )
+
+        return DesignSpecV2(
+            name=name or page_title or urlparse(final_url).netloc,
+            summary=f"Playwright multi-viewport DesignSpec extracted from {final_url}.",
+            source=DesignSourceProvenance(
+                kind="website",
+                label=final_url,
+                url=final_url,
+                engine_name="mind-website-playwright",
+            ),
+            tokens=tokens[:50],
+            pages=[
+                DesignPageSpec(
+                    id="page-home",
+                    name=name or page_title or "Home",
+                    route=urlparse(final_url).path or "/",
+                    layout="Observed computed DOM & multi-viewport layout",
+                    evidence="observed",
+                    confidence="high",
+                    source_ref=final_url,
+                )
+            ],
+            components=components,
+            interactions=interactions[:15],
+            breakpoints=responsive_specs,
+            requirements=DesignImplementationRequirements(fonts=fonts[:8]),
+        )
 
     def extract(self, url: str, *, name: str = "") -> DesignSpecV2:
-        final_url, html = fetch_public_website_html(url)
+        safe_url = assert_safe_public_url(url)
+        try:
+            return self._extract_with_playwright(safe_url, name=name)
+        except ImportError:
+            pass
+        except Exception:
+            pass
+
+        final_url, html = fetch_public_website_html(safe_url)
         title_m = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
         title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else urlparse(final_url).netloc
 
@@ -288,14 +483,32 @@ class MarkdownDesignAdapter:
 
 
 class ImageDesignAdapter:
-    """Screenshot-to-code inspired adapter reading image geometry + optional vision model."""
+    """Screenshot-to-code inspired adapter reading image geometry, pixel palette, and optional vision."""
 
     def extract(self, raw_bytes: bytes, *, filename: str = "screenshot.png", name: str = "") -> DesignSpecV2:
         if not raw_bytes:
             raise ValidationFailedError("Image payload is empty.")
         width, height = 0, 0
-        if raw_bytes[:8] == b"\x89PNG\r\n\x1a\n" and len(raw_bytes) >= 24:
-            width, height = struct.unpack(">II", raw_bytes[16:24])
+        palette_hex: list[str] = []
+
+        try:
+            from PIL import Image  # type: ignore[import-not-found]
+
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                width, height = img.size
+                rgb = img.convert("RGB")
+                small = rgb.resize((96, 96))
+                quant = small.quantize(colors=6)
+                raw_palette = quant.getpalette() or []
+                counts = sorted(quant.getcolors() or [], reverse=True)
+                for _, idx in counts[:6]:
+                    base = idx * 3
+                    if base + 2 < len(raw_palette):
+                        r, g, b = raw_palette[base : base + 3]
+                        palette_hex.append(f"#{r:02x}{g:02x}{b:02x}")
+        except Exception:
+            if raw_bytes[:8] == b"\x89PNG\r\n\x1a\n" and len(raw_bytes) >= 24:
+                width, height = struct.unpack(">II", raw_bytes[16:24])
 
         tokens = [
             DesignTokenSpec(
@@ -317,10 +530,24 @@ class ImageDesignAdapter:
                 source_ref=filename,
             ),
         ]
+        role_names = ["dominant", "secondary", "surface", "muted", "accent", "detail"]
+        for idx, hex_val in enumerate(palette_hex):
+            tokens.append(
+                DesignTokenSpec(
+                    id=f"tok-img-color-{idx+1}",
+                    kind="color",
+                    name=role_names[idx] if idx < len(role_names) else f"color-{idx+1}",
+                    value=hex_val,
+                    evidence="observed",
+                    confidence="medium",
+                    source_ref=filename,
+                )
+            )
+
         is_mobile = bool(width and width < 600)
         return DesignSpecV2(
             name=name or filename,
-            summary=f"Visual reference imported from {filename} ({width}x{height}).",
+            summary=f"Visual reference imported from {filename} ({width}x{height}, {len(palette_hex)} observed palette colors).",
             source=DesignSourceProvenance(
                 kind="image",
                 label=filename,
@@ -343,14 +570,14 @@ class ImageDesignAdapter:
                     id="cmp-shell",
                     name="VisualPageShell",
                     kind="layout",
-                    description="Observed outer frame from uploaded visual reference.",
+                    description="Observed outer frame and pixel palette from uploaded visual reference.",
                     evidence="observed",
                     confidence="medium",
                     source_ref=filename,
                 )
             ],
             uncertainty=[
-                "Exact CSS measurements are not directly observable from raster pixels without DOM inspection."
+                "Exact CSS font families and spacing scale are not directly observable from raster pixels without DOM inspection."
             ],
         )
 
