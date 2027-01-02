@@ -136,7 +136,7 @@ export function AccessDialog({
             </p>
           )}
           <button type="submit" className="button button-light" disabled={busy}>
-            {busy ? "Entering demo workspace…" : "Enter demo workspace"}
+            {busy ? "Entering demo workspace…" : error ? "Try again" : "Enter demo workspace"}
             <ArrowUpRight />
           </button>
         </form>

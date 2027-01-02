@@ -16,8 +16,10 @@ from mind.api.graph import router as graph_router
 from mind.api.harness import router as harness_router
 from mind.api.infrastructure import router as infrastructure_router
 from mind.api.intelligence import router as intelligence_router
+from mind.api.mcp import router as mcp_router
 from mind.api.opensource import router as opensource_router
 from mind.api.planning import router as planning_router
+from mind.api.project_planning import router as project_planning_router
 from mind.api.projects import router as projects_router
 from mind.api.proposals import router as proposals_router
 from mind.api.verification import analysis_router
@@ -90,10 +92,12 @@ def create_app(
     app.include_router(actions_router)
     app.include_router(context_registry_router)
     app.include_router(workspace_planning_router)
+    app.include_router(project_planning_router)
     app.include_router(intelligence_router)
     app.include_router(infrastructure_router)
     app.include_router(harness_router)
     app.include_router(documentation_router)
+    app.include_router(mcp_router)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:

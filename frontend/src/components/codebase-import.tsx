@@ -5,14 +5,14 @@ import { Icon } from "@/components/icon";
 import { cx } from "@/components/ui";
 import {
   analyzeLocalCodebase,
-  createProjectFromImport,
   guessProjectNameFromFiles,
+  proposalFromImport,
   proposalFromRepoAnalysis,
   readLocalFiles,
   type ImportAnalysis,
 } from "@/lib/codebase-import";
 import { openSourceService } from "@/lib/opensource-service";
-import type { Project } from "@/lib/types";
+import type { PlanningProposal } from "@/lib/workspaces";
 
 type Stage = { id: string; label: string; detail: string; status: "pending" | "active" | "done" | "failed" };
 
@@ -373,11 +373,9 @@ function AnalysisReview({
 /* ------------------------------------------------------------------ */
 
 export function LocalCodeImport({
-  userId,
-  onCreated,
+  onApprove,
 }: {
-  userId: string;
-  onCreated: (project: Project) => void;
+  onApprove: (proposal: PlanningProposal) => void;
 }) {
   const [step, setStep] = useState<"select" | "analyzing" | "review">("select");
   const [stages, setStages] = useState<Stage[]>(initStages(LOCAL_STAGE_DEFS));
@@ -515,11 +513,11 @@ export function LocalCodeImport({
         components: analysis.components.filter((component) => included.has(component.id)),
         edges: analysis.edges.filter((edge) => included.has(edge.from) && included.has(edge.to)),
       };
-      const project = await createProjectFromImport(userId, filtered, { name: name.trim() });
-      if (aliveRef.current) onCreated(project);
+      const proposal = proposalFromImport(filtered, { name: name.trim() });
+      if (aliveRef.current) onApprove(proposal);
     } catch (cause) {
       if (aliveRef.current) {
-        setError(cause instanceof Error ? cause.message : "The project could not be created. Try again.");
+        setError(cause instanceof Error ? cause.message : "The project could not be prepared. Try again.");
       }
     } finally {
       if (aliveRef.current) setCreating(false);
@@ -673,11 +671,9 @@ function parseGitHubUrl(value: string): { ok: true; url: string } | { ok: false;
 }
 
 export function RepositoryImport({
-  userId,
-  onCreated,
+  onApprove,
 }: {
-  userId: string;
-  onCreated: (project: Project) => void;
+  onApprove: (proposal: PlanningProposal) => void;
 }) {
   const [step, setStep] = useState<"url" | "analyzing" | "review" | "error">("url");
   const [stages, setStages] = useState<Stage[]>(initStages(REPO_STAGE_DEFS));
@@ -789,11 +785,11 @@ export function RepositoryImport({
         components: analysis.components.filter((component) => included.has(component.id)),
         edges: analysis.edges.filter((edge) => included.has(edge.from) && included.has(edge.to)),
       };
-      const project = await createProjectFromImport(userId, filtered, { name: name.trim() });
-      if (aliveRef.current) onCreated(project);
+      const proposal = proposalFromImport(filtered, { name: name.trim() });
+      if (aliveRef.current) onApprove(proposal);
     } catch (cause) {
       if (aliveRef.current) {
-        setCreateError(cause instanceof Error ? cause.message : "The project could not be created. Try again.");
+        setCreateError(cause instanceof Error ? cause.message : "The project could not be prepared. Try again.");
       }
     } finally {
       if (aliveRef.current) setCreating(false);

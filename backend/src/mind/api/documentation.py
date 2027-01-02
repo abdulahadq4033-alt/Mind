@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
@@ -42,6 +42,7 @@ def _serialize_doc(doc: ProjectDocument) -> dict[str, Any]:
 
 
 def _serialize_proposal(prop: DocumentContextProposal) -> dict[str, Any]:
+    extracted = prop.extracted_data if isinstance(prop.extracted_data, dict) else {}
     return {
         "id": str(prop.id),
         "project_id": str(prop.project_id),
@@ -51,6 +52,8 @@ def _serialize_proposal(prop: DocumentContextProposal) -> dict[str, Any]:
         "extracted_data": prop.extracted_data,
         "impact_analysis": prop.impact_analysis,
         "applied_items": prop.applied_items,
+        "content_origin": extracted.get("content_origin"),
+        "extraction_method": extracted.get("extraction_method"),
         "reviewed_at": prop.reviewed_at.isoformat() if prop.reviewed_at else None,
         "created_at": prop.created_at.isoformat(),
     }
@@ -78,7 +81,7 @@ async def upload_document(
     workspace_id: uuid.UUID,
     project_id: uuid.UUID,
     session: DbSession,
-    file: UploadFile = File(...),
+    file: Annotated[UploadFile, File()],
 ) -> dict[str, Any]:
     """Upload, validate, extract, and analyze a project document."""
     content_bytes = await file.read()

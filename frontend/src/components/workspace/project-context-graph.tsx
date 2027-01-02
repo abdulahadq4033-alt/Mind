@@ -114,6 +114,16 @@ type GraphProps = {
 
 type Subset = { nodes: Set<string>; edges: Set<string>; mode: "selected" | "ai" } | null;
 
+type MapPoint = { id: string; name: string; x: number; y: number; category: GraphCategory };
+
+const GRAPH_PROMPTS = [
+  "Trace the dependencies of the selected component.",
+  "Find missing relationships in this architecture.",
+  "Identify potential architecture issues or risks.",
+  "What is the implementation impact of changing the selected component?",
+  "Propose a change: add Redis caching between the API and the database.",
+];
+
 /* ------------------------------------------------------------------ */
 /* Constants and small helpers                                         */
 /* ------------------------------------------------------------------ */
@@ -643,6 +653,7 @@ export function ProjectContextGraph({
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [highlightIds, setHighlightIds] = useState<Set<string>>(new Set());
   const highlightIdsRef = useRef<Set<string>>(new Set());
   const [highlightEdgeIds, setHighlightEdgeIds] = useState<Set<string>>(new Set());
@@ -671,6 +682,8 @@ export function ProjectContextGraph({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [aiPrompt, setAiPrompt] = useState("");
+  const [promptsOpen, setPromptsOpen] = useState(false);
+  const [mapPoints, setMapPoints] = useState<MapPoint[]>([]);
   const [aiHistory, setAiHistory] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const [approveBusy, setApproveBusy] = useState(false);
@@ -731,6 +744,7 @@ export function ProjectContextGraph({
 
   useEffect(() => {
     setSelectedId(null);
+    setSelectedEdgeId(null);
     setHighlightIds(new Set());
     setHighlightEdgeIds(new Set());
     setFilter("all");
@@ -767,6 +781,7 @@ export function ProjectContextGraph({
     [allGraphNodes],
   );
   const selectedNode = selectedId ? nodeById.get(selectedId) ?? null : null;
+  const selectedEdge = selectedEdgeId ? graph?.edges.find((edge) => edge.id === selectedEdgeId) ?? null : null;
 
   useEffect(() => {
     if (!selectedNode) return;
@@ -967,17 +982,22 @@ export function ProjectContextGraph({
         const dy = (node.y ?? 0) - camera.position.y;
         const dz = (node.z ?? 0) - camera.position.z;
         const nodeDistance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        visible = zoomDistance < 430 || nodeDistance < 250;
+        visible = zoomDistance < 620 || nodeDistance < 360;
       }
+      /* Show every visible node label so dense clusters stay readable. */
+      if (showAll && visibleIdsRef.current.has(id)) visible = true;
       visual.label.visible = visible;
       const material = visual.label.material as THREE.SpriteMaterial;
+      const isDimmed = Boolean(activeSet) && !activeSet!.nodes.has(id);
       material.opacity = forced
         ? 1
-        : node.type === "project"
-          ? 0.96
-          : node.type === "cluster"
-            ? 0.9
-            : 0.8;
+        : isDimmed
+          ? 0.22
+          : node.type === "project"
+            ? 0.96
+            : node.type === "cluster"
+              ? 0.9
+              : 0.82;
       if (visible && camera) {
         /* Keep labels at a steady screen size while orbiting and zooming. */
         const lx = (node.x ?? 0) - camera.position.x;
@@ -1289,8 +1309,8 @@ export function ProjectContextGraph({
       const charge = instance.d3Force("charge") as
         | { strength?: (value: number) => void; distanceMax?: (value: number) => void }
         | undefined;
-      charge?.strength?.(-215);
-      charge?.distanceMax?.(900);
+      charge?.strength?.(-320);
+      charge?.distanceMax?.(1400);
       const link = instance.d3Force("link") as
         | {
             distance?: (value: (link: GLink) => number) => void;
@@ -1299,9 +1319,9 @@ export function ProjectContextGraph({
         | undefined;
       link?.distance?.((entry) => {
         if (entry.relationshipType === "contains") {
-          return entry.sourceNodeId.startsWith("project:") ? 285 : 62;
+          return entry.sourceNodeId.startsWith("project:") ? 390 : 82;
         }
-        return 122;
+        return 168;
       });
       link?.strength?.((entry) => (entry.relationshipType === "contains" ? 0.32 : 0.16));
       for (const axis of ["x", "y", "z"]) {
@@ -1365,6 +1385,32 @@ export function ProjectContextGraph({
 
   /* ---------- Engine callbacks ---------- */
 
+  const refreshMinimap = useCallback(() => {
+    const points: MapPoint[] = [];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const node of nodeObjsRef.current.values()) {
+      if (node.type === "project") continue;
+      if (!visibleIdsRef.current.has(node.id)) continue;
+      const x = Number(node.x ?? 0);
+      const y = Number(node.y ?? 0);
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+      points.push({ id: node.id, name: node.name, x, y, category: node.category });
+    }
+    if (points.length === 0) {
+      setMapPoints([]);
+      return;
+    }
+    const spanX = Math.max(1, maxX - minX);
+    const spanY = Math.max(1, maxY - minY);
+    setMapPoints(points.map((point) => ({ ...point, x: 8 + ((point.x - minX) / spanX) * 144, y: 8 + ((point.y - minY) / spanY) * 84 })));
+  }, []);
+
   const handleEngineTick = () => {
     tickCountRef.current += 1;
     if (!ready) setReady(true);
@@ -1383,6 +1429,7 @@ export function ProjectContextGraph({
       }, 70);
     }
     if (tickCountRef.current % 4 === 0) refreshLabels();
+    if (tickCountRef.current % 20 === 0) refreshMinimap();
   };
 
   const handleEngineStop = () => {
@@ -1399,6 +1446,7 @@ export function ProjectContextGraph({
     }
     refreshClusterLabels();
     refreshLabels();
+    refreshMinimap();
     if (
       didInitialFitRef.current &&
       !fitSettledRef.current &&
@@ -1467,6 +1515,7 @@ export function ProjectContextGraph({
       collapsedRef.current = next;
       setCollapsed(next);
     }
+    setSelectedEdgeId(null);
     setSelection(id);
     setResultsOpen(false);
     if (focus) {
@@ -1487,7 +1536,14 @@ export function ProjectContextGraph({
         return;
       }
     }
+    setSelectedEdgeId(null);
     setSelection(entry.id);
+  };
+
+  const handleLinkClick = (link: object) => {
+    const entry = link as GLink;
+    setSelection(null);
+    setSelectedEdgeId(entry.id);
   };
 
   const handleNodeHover = (node: object | null) => {
@@ -1516,6 +1572,7 @@ export function ProjectContextGraph({
 
   const handleBackgroundClick = () => {
     setSelection(null);
+    setSelectedEdgeId(null);
   };
 
   /* ---------- Search ---------- */
@@ -1968,7 +2025,7 @@ export function ProjectContextGraph({
 
   const rootClassName = cx(
     "pcg-root",
-    selectedNode && "has-inspector",
+    (selectedNode || selectedEdge) && "has-inspector",
   );
 
   /* Empty project state */
@@ -2112,7 +2169,7 @@ export function ProjectContextGraph({
               if (entry.proposedAction === "add") return 0.18;
               return 0.055;
             }}
-            linkOpacity={0.86}
+            linkOpacity={0.62}
             linkDirectionalArrowLength={(link) =>
               (link as unknown as GLink).relationshipType === "contains" ? 0 : 4.2
             }
@@ -2128,6 +2185,7 @@ export function ProjectContextGraph({
             d3AlphaDecay={0.045}
             d3VelocityDecay={0.42}
             onNodeClick={handleNodeClick}
+            onLinkClick={handleLinkClick}
             onNodeHover={handleNodeHover}
             onNodeDragEnd={handleNodeDragEnd}
             onBackgroundClick={handleBackgroundClick}
@@ -2349,6 +2407,114 @@ export function ProjectContextGraph({
         <span>{graph?.clusters.length ?? 0} WORKSPACES</span>
       </div>
 
+      {mapPoints.length > 0 && !selectedNode && (
+        <div className="pcg-minimap" aria-label="Graph minimap">
+          <div className="pcg-minimap-head">
+            <span className="mono-label">OVERVIEW</span>
+            <span className="mono-label">{mapPoints.length}</span>
+          </div>
+          <svg viewBox="0 0 160 100" role="img" aria-label="Mini map of graph nodes">
+            {mapPoints.map((point) => (
+              <circle
+                key={point.id}
+                cx={point.x}
+                cy={point.y}
+                r={highlightIds.has(point.id) ? 3.2 : 2.2}
+                className={cx(
+                  "pcg-minimap-dot",
+                  point.id === selectedId && "is-selected",
+                  highlightIds.has(point.id) && "is-hot",
+                  highlightedDim(point.id, active, highlightIds, highlightEdgeIds),
+                )}
+                onClick={() => selectAndFocus(point.id)}
+              >
+                <title>{point.name}</title>
+              </circle>
+            ))}
+          </svg>
+        </div>
+      )}
+
+      <AnimatePresence>
+        {selectedEdge && !selectedNode && (() => {
+          const source = nodeById.get(selectedEdge.sourceNodeId);
+          const target = nodeById.get(selectedEdge.targetNodeId);
+          const label = RELATIONSHIP_LABELS[selectedEdge.relationshipType] ?? selectedEdge.relationshipType;
+          return (
+            <motion.aside
+              key={selectedEdge.id}
+              className="pcg-inspector"
+              aria-label="Relationship details"
+              initial={reduce ? false : { opacity: 0, x: 14 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={reduce ? undefined : { opacity: 0, x: 14 }}
+              transition={{ duration: 0.22, ease: EASE_OUT }}
+            >
+              <header className="pcg-insp-head">
+                <div className="pcg-insp-kicker">
+                  <span className="mono-label">RELATIONSHIP</span>
+                  <span className={cx("pcg-status", selectedEdge.status === "proposed" ? "is-proposed" : "is-confirmed")}>
+                    {STATUS_LABELS[selectedEdge.status]}
+                  </span>
+                </div>
+                <h2>{source?.name ?? "Unknown"} → {target?.name ?? "Unknown"}</h2>
+                <button type="button" className="pcg-insp-close" onClick={() => setSelectedEdgeId(null)} aria-label="Close inspector">
+                  <Icon name="close" size={14} />
+                </button>
+              </header>
+              <div className="pcg-insp-body">
+                <p className="pcg-insp-desc">{selectedEdge.description || `${source?.name ?? "Source"} ${label} ${target?.name ?? "target"}.`}</p>
+                <dl className="pcg-facts">
+                  <div><dt>Type</dt><dd>{label}</dd></div>
+                  <div><dt>From</dt><dd>{source?.name ?? "Unknown"}</dd></div>
+                  <div><dt>To</dt><dd>{target?.name ?? "Unknown"}</dd></div>
+                  <div><dt>Status</dt><dd>{STATUS_LABELS[selectedEdge.status]}</dd></div>
+                  <div><dt>Provenance</dt><dd>{PROVENANCE_LABELS[selectedEdge.provenance]}</dd></div>
+                  {selectedEdge.proposedAction && <div><dt>Change</dt><dd>{selectedEdge.proposedAction === "add" ? "Proposed addition" : "Proposed removal"}</dd></div>}
+                </dl>
+                <section className="pcg-insp-section">
+                  <h3>Connected components</h3>
+                  <div className="pcg-rel-list">
+                    {source && (
+                      <button type="button" className="pcg-rel" onClick={() => selectAndFocus(source.id)}>
+                        <span className="pcg-rel-arrow">←</span>
+                        <span className="pcg-rel-meta"><small>From</small><strong>{source.name}</strong></span>
+                      </button>
+                    )}
+                    {target && (
+                      <button type="button" className="pcg-rel" onClick={() => selectAndFocus(target.id)}>
+                        <span className="pcg-rel-arrow">→</span>
+                        <span className="pcg-rel-meta"><small>To</small><strong>{target.name}</strong></span>
+                      </button>
+                    )}
+                  </div>
+                </section>
+                <section className="pcg-insp-section">
+                  <h3>Actions</h3>
+                  <div className="pcg-insp-actions">
+                    <button
+                      type="button"
+                      className="pcg-action is-primary"
+                      onClick={() => {
+                        highlightIdsRef.current = new Set([selectedEdge.sourceNodeId, selectedEdge.targetNodeId]);
+                        highlightEdgeIdsRef.current = new Set([selectedEdge.id]);
+                        setHighlightIds(new Set([selectedEdge.sourceNodeId, selectedEdge.targetNodeId]));
+                        setHighlightEdgeIds(new Set([selectedEdge.id]));
+                        setSelectedEdgeId(null);
+                        frameNodes([selectedEdge.sourceNodeId, selectedEdge.targetNodeId]);
+                      }}
+                    >
+                      <Icon name="relation" size={13} />
+                      <span>Highlight this relationship</span>
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </motion.aside>
+          );
+        })()}
+      </AnimatePresence>
+
       <AnimatePresence>
         {selectedNode && (
           <motion.aside
@@ -2558,6 +2724,41 @@ export function ProjectContextGraph({
       </AnimatePresence>
 
       <div className="pcg-ai">
+        {promptsOpen && (
+          <div className="pcg-prompts" role="group" aria-label="Suggested questions">
+            <div className="pcg-prompts-head">
+              <span className="mono-label">ASK MIND ABOUT</span>
+              <button type="button" onClick={() => setPromptsOpen(false)} aria-label="Close suggested questions">
+                <Icon name="close" size={12} />
+              </button>
+            </div>
+            {selectedNode && (
+              <button
+                type="button"
+                className="pcg-prompt"
+                onClick={() => {
+                  setPromptsOpen(false);
+                  void runQuery(`Explain the selected component: ${selectedNode.name}.`);
+                }}
+              >
+                <Icon name="spark" size={12} /> Explain {selectedNode.name}
+              </button>
+            )}
+            {GRAPH_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                className="pcg-prompt"
+                onClick={() => {
+                  setPromptsOpen(false);
+                  void runQuery(prompt);
+                }}
+              >
+                <Icon name="spark" size={12} /> {prompt}
+              </button>
+            ))}
+          </div>
+        )}
         {selections.length > 0 && (
           <div
             style={{
@@ -2904,6 +3105,17 @@ export function ProjectContextGraph({
             autoComplete="off"
           />
           <button
+            type="button"
+            className={cx("pcg-ai-prompts", promptsOpen && "is-on")}
+            onClick={() => setPromptsOpen((value) => !value)}
+            aria-label="Suggested questions"
+            aria-pressed={promptsOpen}
+            data-tip="Suggested questions"
+            data-tip-pos="top"
+          >
+            <Icon name="list" size={14} />
+          </button>
+          <button
             type="submit"
             className="pcg-ai-send"
             aria-label="Ask Mind"
@@ -2947,6 +3159,17 @@ export function ProjectContextGraph({
     return `<div class="pcg-tip is-link"><span class="pcg-tip-kicker">${escapeHtml(kicker)}</span><span class="pcg-tip-desc">${escapeHtml(shortText(link.description || label, 110))}</span></div>`;
   }
 
+  function highlightedDim(
+    id: string,
+    current: Subset,
+    nodes: Set<string>,
+    edges: Set<string>,
+  ): string {
+    void edges;
+    if (!current) return "";
+    return current.nodes.has(id) || nodes.has(id) ? "" : "is-dim";
+  }
+
   function linkColorFor(link: GLink): string {
     const isMembership = link.relationshipType === "contains";
     const isProposed =
@@ -2964,7 +3187,7 @@ export function ProjectContextGraph({
     if (isProposed) return "#d6cdb6";
     if (isRemoval) return "#a48f6c";
     if (isMembership) return "#3a3a37";
-    return "#8a8983";
+    return "#6f6e69";
   }
 
   function linkWidthFor(link: GLink): number {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request, status
@@ -36,6 +37,9 @@ _STATUS_MAP: dict[type[MindError], int] = {
 }
 
 
+logger = logging.getLogger(__name__)
+
+
 def error_payload(code: str, message: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build the standard API error response envelope."""
     return {
@@ -68,5 +72,18 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "validation_failed",
                 "Request validation failed.",
                 {"errors": exc.errors()},
+            ),
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception(
+            "Unhandled error on %s %s", request.method, request.url.path
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content=error_payload(
+                "internal_error",
+                "The server could not complete the request. Try again.",
             ),
         )

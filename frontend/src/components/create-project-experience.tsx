@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LocalCodeImport, RepositoryImport } from "@/components/codebase-import";
 import { Icon } from "@/components/icon";
+import { TemplateBrowser } from "@/components/template-browser";
 import { Modal } from "@/components/modal";
 import { PlanProposalView } from "@/components/plan-proposal-view";
 import { PlanningStages } from "@/components/planning-stages";
@@ -17,6 +18,7 @@ import {
 } from "@/lib/planning-service";
 import { projectService } from "@/lib/project-service";
 import { BLANK_TEMPLATE, TEMPLATES } from "@/lib/seed";
+import { legacyTemplateToCatalogueId } from "@/lib/template-catalogue";
 import {
   validateProposal,
   type PlanningProposal,
@@ -25,6 +27,7 @@ import type { Project, TemplateId } from "@/lib/types";
 
 type Step =
   | "choose"
+  | "template"
   | "import-code"
   | "import-repo"
   | "scratch"
@@ -75,15 +78,20 @@ function stageCopy(step: Step): { title: string; description: string } {
         title: "Bring your codebase",
         description: "Import a project, understand its architecture, and let Mind help you design what comes next.",
       };
+    case "template":
+      return {
+        title: "Start from an existing template",
+        description: "Preview a template, adjust its components and options, then review the generated proposal.",
+      };
     case "import-code":
       return {
-        title: "Import my code",
+        title: "Import existing code",
         description: "Start from an existing codebase on this computer.",
       };
     case "import-repo":
       return {
-        title: "Import an open-source repository",
-        description: "Analyze a public GitHub repository and choose what to import.",
+        title: "Import a GitHub repository",
+        description: "Analyze a GitHub repository and choose what to import.",
       };
     case "scratch":
       return {
@@ -92,8 +100,8 @@ function stageCopy(step: Step): { title: string; description: string } {
       };
     case "ai":
       return {
-        title: "Create a new project",
-        description: "Describe the system in your own words. Mind proposes workspaces and an architecture you can edit.",
+        title: "Start from scratch",
+        description: "Name the project and describe what you want to build. Mind's AI planner proposes the architecture you review before creation.",
       };
     case "planning":
       return {
@@ -136,6 +144,7 @@ export function CreateProjectExperience({
 
   const [aiName, setAiName] = useState("");
   const [aiPrompt, setAiPrompt] = useState("");
+  const [aiStack, setAiStack] = useState("");
   const aiPromptRef = useRef<HTMLTextAreaElement>(null);
   const [aiError, setAiError] = useState("");
   const [stages, setStages] = useState<PlanStage[]>(initialStages);
@@ -148,7 +157,7 @@ export function CreateProjectExperience({
     if (!open) return;
     abortRef.current?.abort();
     abortRef.current = null;
-    setStep(initialTemplate === "blank" ? "choose" : "scratch");
+    setStep(initialTemplate === "blank" ? "choose" : "template");
     setScratchName("");
     setScratchDescription("");
     setScratchCategory("");
@@ -157,6 +166,7 @@ export function CreateProjectExperience({
     setScratchSaving(false);
     setAiName("");
     setAiPrompt("");
+    setAiStack("");
     setAiError("");
     setStages(initialStages());
     setPlanError("");
@@ -276,7 +286,10 @@ export function CreateProjectExperience({
       return;
     }
     setAiError("");
-    void runPlanning(prompt);
+    const stack = aiStack.trim();
+    void runPlanning(
+      stack ? `${prompt}\n\nPreferred technology stack: ${stack}` : prompt,
+    );
   };
 
   const refineProposal = async (prompt: string) => {
@@ -294,7 +307,10 @@ export function CreateProjectExperience({
 
   const replanWithAnswers = (answers: string) => {
     const base = aiPrompt.trim() || proposal?.understanding.summary || "";
-    void runPlanning(`${base}\n\nAdditional details: ${answers}`);
+    const stack = aiStack.trim();
+    void runPlanning(
+      `${base}\n\nAdditional details: ${answers}${stack ? `\n\nPreferred technology stack: ${stack}` : ""}`,
+    );
   };
 
   const approveProposal = () => {
@@ -319,7 +335,7 @@ export function CreateProjectExperience({
       <button type="button" className="button button-ghost btn-sm" onClick={handleClose}>
         Cancel
       </button>
-    ) : step === "import-code" || step === "import-repo" ? (
+    ) : step === "template" || step === "import-code" || step === "import-repo" ? (
       <button type="button" className="button button-ghost btn-sm" onClick={() => setStep("choose")}>
         Back to options
       </button>
@@ -379,9 +395,9 @@ export function CreateProjectExperience({
         <button
           type="button"
           className="button button-ghost btn-sm"
-          onClick={() => setStep("ai")}
+          onClick={() => setStep("choose")}
         >
-          Back
+          Back to options
         </button>
         <button type="button" className="button button-light btn-sm" onClick={approveProposal}>
           Create My Workspace →
@@ -395,20 +411,42 @@ export function CreateProjectExperience({
       onClose={handleClose}
       title={copy.title}
       description={copy.description}
-      size={step === "proposal" ? "xl" : step === "import-code" || step === "import-repo" ? "lg" : "lg"}
+      size={step === "proposal" || step === "template" ? "xl" : "lg"}
       initialFocusRef={step === "scratch" ? scratchNameRef : step === "ai" ? aiPromptRef : undefined}
       footer={footer}
     >
       {step === "choose" && (
         <div className="create-choice">
+          <button type="button" className="create-option is-ai" onClick={() => setStep("ai")}>
+            <span className="create-option-ico" aria-hidden="true">
+              <Icon name="spark" size={20} />
+            </span>
+            <span className="create-option-copy">
+              <span className="mono-label">01 · NEW PROJECT</span>
+              <strong>Start from scratch</strong>
+              <span>Enter a name, a description, and an optional technology stack. Mind's AI planner proposes architecture, requirements, components, data entities, APIs, security controls, and tasks for review.</span>
+            </span>
+            <Icon name="arrow-right" size={16} className="create-option-arrow" />
+          </button>
+          <button type="button" className="create-option is-template" onClick={() => setStep("template")}>
+            <span className="create-option-ico" aria-hidden="true">
+              <Icon name="template" size={20} />
+            </span>
+            <span className="create-option-copy">
+              <span className="mono-label">02 · TEMPLATE</span>
+              <strong>Start from an existing template</strong>
+              <span>Preview a versioned architecture template, customize its components and options, then review the proposed nodes and relationships before creating the project.</span>
+            </span>
+            <Icon name="arrow-right" size={16} className="create-option-arrow" />
+          </button>
           <button type="button" className="create-option is-import" onClick={() => setStep("import-code")}>
             <span className="create-option-ico" aria-hidden="true">
               <Icon name="folder" size={20} />
             </span>
             <span className="create-option-copy">
-              <span className="mono-label">OPTION A · IMPORT</span>
-              <strong>Import my code</strong>
-              <span>Upload a ZIP archive or select a local project folder. Mind detects the languages, frameworks, structure, and components before you approve the graph.</span>
+              <span className="mono-label">03 · LOCAL CODE</span>
+              <strong>Import existing code</strong>
+              <span>Upload a ZIP archive or select a local project folder. Mind discovers structure and components, separates confirmed findings from inferred ones, and asks for approval.</span>
             </span>
             <Icon name="arrow-right" size={16} className="create-option-arrow" />
           </button>
@@ -417,35 +455,16 @@ export function CreateProjectExperience({
               <Icon name="source" size={20} />
             </span>
             <span className="create-option-copy">
-              <span className="mono-label">OPTION B · OPEN SOURCE</span>
-              <strong>Import an open-source repository</strong>
-              <span>Enter a GitHub repository URL. Mind identifies the repository, checks its license, and lets you select the parts to import.</span>
+              <span className="mono-label">04 · GITHUB</span>
+              <strong>Import a GitHub repository</strong>
+              <span>Enter a public repository URL, pin a branch or commit, inspect licence and security notes, and select the components to import.</span>
             </span>
             <Icon name="arrow-right" size={16} className="create-option-arrow" />
           </button>
-          <button type="button" className="create-option is-ai" onClick={() => setStep("ai")}>
-            <span className="create-option-ico" aria-hidden="true">
-              <Icon name="spark" size={20} />
-            </span>
-            <span className="create-option-copy">
-              <span className="mono-label">OPTION C · NEW PROJECT</span>
-              <strong>Create a new project</strong>
-              <span>Describe the system you want. Mind proposes an architecture, technology stack, components, and initial tasks that you review before creation.</span>
-            </span>
-            <Icon name="arrow-right" size={16} className="create-option-arrow" />
-          </button>
-          {initialTemplate !== "blank" && (
-            <button type="button" className="create-option" onClick={() => setStep("scratch")}>
-              <span className="create-option-ico" aria-hidden="true">
-                <Icon name="layers" size={20} />
-              </span>
-              <span className="create-option-copy">
-                <strong>Use the selected template</strong>
-                <span>Start from a template workspace instead of importing code or planning with Mind.</span>
-              </span>
-              <Icon name="arrow-right" size={16} className="create-option-arrow" />
-            </button>
-          )}
+          <p className="create-engine-line">
+            <span className="status-square" aria-hidden="true" />
+            All four methods end with the same validation, review, and approval step. Approved architecture is saved to the existing Project Context Graph.
+          </p>
           <p className="create-engine-line">
             <span className="status-square" aria-hidden="true" />
             {status ? `Planner: ${status.label}.` : "Reading planner status…"}{" "}
@@ -456,12 +475,39 @@ export function CreateProjectExperience({
         </div>
       )}
 
+      {step === "template" && (
+        <TemplateBrowser
+          initialTemplateId={
+            initialTemplate === "blank"
+              ? undefined
+              : legacyTemplateToCatalogueId(initialTemplate)
+          }
+          onProposal={(next) => {
+            setProposal(next);
+            setApproveError("");
+            setStep("proposal");
+          }}
+        />
+      )}
+
       {step === "import-code" && (
-        <LocalCodeImport userId={userId} onCreated={onCreated} />
+        <LocalCodeImport
+          onApprove={(next) => {
+            setProposal(next);
+            setApproveError("");
+            setStep("proposal");
+          }}
+        />
       )}
 
       {step === "import-repo" && (
-        <RepositoryImport userId={userId} onCreated={onCreated} />
+        <RepositoryImport
+          onApprove={(next) => {
+            setProposal(next);
+            setApproveError("");
+            setStep("proposal");
+          }}
+        />
       )}
 
       {step === "scratch" && (
@@ -580,6 +626,22 @@ export function CreateProjectExperience({
                 onChange={(event) => setAiName(event.target.value)}
                 placeholder="Mind suggests one from your description"
                 maxLength={48}
+              />
+            </div>
+          </div>
+          <div className="form-field">
+            <label className="form-label" htmlFor="ai-project-stack">
+              Preferred technology stack <span className="form-optional">Optional</span>
+            </label>
+            <div className="form-input-wrap">
+              <input
+                id="ai-project-stack"
+                className="form-input"
+                type="text"
+                value={aiStack}
+                onChange={(event) => setAiStack(event.target.value)}
+                placeholder="e.g. Next.js, FastAPI, PostgreSQL"
+                maxLength={160}
               />
             </div>
           </div>

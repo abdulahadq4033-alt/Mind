@@ -1,12 +1,12 @@
 # Handoff
 
-Last updated: 2026-12-31, implemented NLP project planning, tech stack recommendation, versioned replanning, and dynamic workspace generation
+Last updated: 2027-01-02, completed GraphRAG audit/fixes, documentation/converter hardening, README rewrite, local service startup, and streamable-http MCP validation
 
 | Field | Value |
 |---|---|
-| Active phase | NLP Project Planning & Dynamic Workspace Generation |
-| Active task | Verification complete; awaiting approval to commit and push |
-| Last completed task | NLP planning engine, tech-stack recommender with decisions/compatibility, plan/workspace versioning (migration `0013`), REST preview and project-scoped endpoints, MCP `get_project_plan`, frontend planning workspace integration |
+| Active phase | End-to-End Integration & Remote MCP Milestone |
+| Active task | GraphRAG, README, local startup, and local streamable-http MCP verified; remote Laptop B Tailscale test pending |
+| Last completed task | GraphRAG audit/fixes (`documentation.py`, `converter.py`, `context_registry.py`, tests), `MIND_MCP_HOST`/`MIND_MCP_PORT`/`MIND_MCP_AUTH_TOKEN` support in `mind.mcp.server`, `README.md` & `.gitignore` update, `alembic upgrade head` (`0014`), live REST + MCP verification |
 | Current branch | `feat/frontend-backend-integration` |
 | Latest commit | See `git log -1` on `feat/frontend-backend-integration` |
 
@@ -17,6 +17,21 @@ Last updated: 2026-12-31, implemented NLP project planning, tech stack recommend
 - Added `frontend/src/app/import.css` (imported in `layout.tsx`) and graph planner suggestion chips in `workspace-page.tsx`.
 - Scope kept to project creation, import analysis, and workspace planner; landing/login/register and existing shell untouched.
 - Verification: `cd frontend && npx tsc --noEmit` and `npm run build` pass. Not checked in a browser; ZIP/folder import and OSS URL import were not exercised live.
+
+**Workspace redesign — Knowledge, Context Graph, Infrastructure 2D, MCP Agent Handoff (2027-01-02, uncommitted):**
+- Added `frontend/src/app/polar.css` (imported in `layout.tsx`) as one shared Polar-inspired system: near-black surfaces, thin borders, compact headers, panels, buttons, pills, inputs, empty/loading/error states, responsive rules.
+- Rebuilt Project Knowledge (`frontend/src/components/workspace/documentation-workspace.tsx`): upload/drop zone, document library with state labels (queued, processing, awaiting review, completed, failed), document preview, extraction groups with source excerpts and source-confirmed vs AI-inferred tags, category selection and approve/reject against the existing documentation API. No separate graph.
+- Replaced the 3D infrastructure view with a 2D topology editor (`frontend/src/components/workspace/infrastructure-workspace.tsx`): categorized drag palette, drag/drop, node dragging with grid snap, port drag and connect mode, multi-select, grouping, duplicate/delete, undo/redo, auto layout, zoom/pan/fit, search focus, minimap, 2D positions saved in `position_2d` through the existing blueprint API, validation, docker-compose parse, IaC generation and SVG export. Extended `infra-service` type with `position_2d` and `group`.
+- Rebuilt Agent Handoff (`frontend/src/components/workspace/agent-handoff.tsx`) and added `frontend/src/lib/mcp-service.ts` plus backend endpoint `GET /api/v1/mcp/tools` (`backend/src/mind/api/mcp.py`, registered in `app.py`). Removed hardcoded secrets, absolute Windows paths and the hardcoded tool list. Agent/transport selection, JSON syntax highlighting, copy/download, setup steps, placeholders, honest connection state, searchable/filterable real tool list with permission categories and expandable schemas.
+- Project Context Graph refinements (`project-context-graph.tsx`): wider force spacing, subtle links, labels shown for visible nodes with dimming for inactive nodes, collapsible prompts in the Ask Mind dock, node and relationship inspectors, and an overview minimap. Hidden duplicate shared Ask Mind dock on the graph view via CSS.
+- Verification: frontend `npx tsc --noEmit` and `npm run build` pass. Backend MCP contract/unit tests passed (2). Live `GET /api/v1/mcp/tools` returned 200 with 18 tools via backend and frontend proxy. UI was not viewed in a browser; drag/connect/undo and template flows were not clicked through.
+
+**Project creation expansion — four starting methods (2027-01-02, uncommitted):**
+- Added `frontend/src/lib/template-catalogue.ts`: versioned local catalogue (`1.0.0`) with 8 templates (full-stack web, REST API, AI/ML, RAG, microservices, SaaS, e-commerce, mobile backend). Each template has stack, architecture summary, components, relationships, requirements, security, endpoints, initial tasks and configurable options. `buildTemplateProposal` converts a customized selection into a normal `PlanningProposal` (typed nodes/edges, workspaces, understanding) validated by `validateProposal`; no separate graph format.
+- Added `frontend/src/components/template-browser.tsx`: category list, central architecture preview (`MiniArchitecture`), project name, component selection, option toggles, relationships, requirements, security and tasks; “Continue to review” opens the existing proposal review.
+- Updated `frontend/src/components/create-project-experience.tsx`: four primary options (Start from scratch, Start from an existing template, Import existing code, Import a GitHub repository); scratch form adds optional preferred technology stack; legacy template links preselect the mapped catalogue template. Imports now build a `PlanningProposal` via `proposalFromImport` (`frontend/src/lib/codebase-import.ts`) and use the same review → approval → workspace bootstrap flow; `createProjectFromImport` removed.
+- Added template browser styles in `frontend/src/app/import.css`.
+- Verification: `cd frontend && npx tsc --noEmit` and `npm run build` pass; Node script built draft proposals for all 8 templates. UI not viewed in a browser; template selection and import-to-review flows were not clicked through.
 
 **NLP planning and dynamic workspace work (2026-12-31, uncommitted):**
 - Added `mind.domain.project_plan` schemas and `ProjectPlanBuilderService` producing overview, requirements, user roles, complexity, architecture, database entities, API plan, roadmap, engineering tasks, decisions, risks, assumptions, open questions, tech stack, validation, and schema-driven workspace definitions.

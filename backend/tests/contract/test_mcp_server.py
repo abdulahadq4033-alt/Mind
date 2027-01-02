@@ -66,8 +66,28 @@ def _parse_result(raw: Any) -> tuple[dict[str, Any], bool]:
     return payload, not payload.get("ok", False)
 
 
-def test_mcp_tool_surface_and_cross_agent_workflow(pg_factory: sessionmaker[Session]) -> None:
-    """Verify all 5 MCP tools, allow-list, error codes, and cross-agent handoff."""
+def test_mcp_tool_surface_and_cross_agent_workflow(
+    pg_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify all MCP tools, allow-list, error codes, and cross-agent handoff."""
+    from mind.services.context_retrieval import ContextRetrievalService
+
+    def _embed(texts: list[str]) -> list[list[float]]:
+        vectors = []
+        for text in texts:
+            low = text.lower()
+            if "uuid" in low or "user" in low:
+                vectors.append([1.0, 0.0])
+            else:
+                vectors.append([0.0, 1.0])
+        return vectors
+
+    monkeypatch.setattr(
+        ContextRetrievalService, "_encode_query", lambda self, query: [1.0, 0.0]
+    )
+    monkeypatch.setattr(
+        ContextRetrievalService, "_embed_texts", lambda self, texts: _embed(texts)
+    )
     with pg_factory() as session:
         ws = WorkspaceService(session).create_workspace(name="MCP WS")
         allowed_proj = ProjectService(session).create_project(
@@ -87,6 +107,8 @@ def test_mcp_tool_surface_and_cross_agent_workflow(pg_factory: sessionmaker[Sess
     tool_names = {t.name for t in tools}
     assert tool_names == {
         "get_project_context",
+        "get_project_plan",
+        "retrieve_project_context",
         "get_implementation_task",
         "propose_architecture_change",
         "check_architecture_impact",
@@ -221,6 +243,11 @@ def test_mcp_tool_surface_and_cross_agent_workflow(pg_factory: sessionmaker[Sess
     )
     assert ctx_after["revision"] == 1
     assert len(ctx_after["data"]["nodes"]) == 4
+    assert ctx_after["data"]["project_id"] == str(allowed_id)
+    assert ctx_after["data"]["graph_revision"] == 1
+    assert len(ctx_after["data"]["node_ids"]) == 4
+    assert ctx_after["data"]["citations"]
+    assert ctx_after["data"]["uncertainty"]["notes"]
 
     task_res, _ = _parse_result(
         asyncio.run(mcp.call_tool("get_implementation_task", {"project_id": str(allowed_id)}))
@@ -385,6 +412,46 @@ def test_mcp_tool_surface_and_cross_agent_workflow(pg_factory: sessionmaker[Sess
     assert is_err is False
     assert search_res["data"]["total_matches"] == 1
     assert search_res["data"]["results"][0]["id"] == spec_id
+    assert search_res["data"]["project_id"] == str(allowed_id)
+    assert search_res["data"]["graph_revision"] == 1
+    assert search_res["data"]["citations"]
+    assert search_res["data"]["uncertainty"]["notes"]
+
+    retrieval_res, is_err = _parse_result(
+        asyncio.run(
+            mcp.call_tool(
+                "retrieve_project_context",
+                {
+                    "project_id": str(allowed_id),
+                    "query": "UUID user schema",
+                    "expected_revision": 1,
+                },
+            )
+        )
+    )
+    assert is_err is False
+    assert retrieval_res["data"]["project_id"] == str(allowed_id)
+    assert retrieval_res["data"]["graph_revision"] == 1
+    assert "node_ids" in retrieval_res["data"]
+    assert "edge_ids" in retrieval_res["data"]
+    assert retrieval_res["data"]["citations"]
+    assert retrieval_res["data"]["uncertainty"]["notes"]
+    assert len(retrieval_res["data"]["nodes"]) >= 1
+
+    stale_retrieval, is_err = _parse_result(
+        asyncio.run(
+            mcp.call_tool(
+                "retrieve_project_context",
+                {
+                    "project_id": str(allowed_id),
+                    "query": "UUID user schema",
+                    "expected_revision": 0,
+                },
+            )
+        )
+    )
+    assert is_err is True
+    assert stale_retrieval["error"]["code"] == "STALE_REVISION"
 
     att_res, is_err = _parse_result(
         asyncio.run(

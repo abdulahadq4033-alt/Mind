@@ -13,6 +13,8 @@ export type InfraResource = {
   env_vars: string[];
   security_notes: string;
   position_3d: { x: number; y: number; z: number };
+  position_2d?: { x: number; y: number };
+  group?: string;
 };
 
 export type InfraConnection = {

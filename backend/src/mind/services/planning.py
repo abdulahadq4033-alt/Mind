@@ -12,6 +12,10 @@ from mind.inference.pipeline import InferencePipeline
 from mind.inference.port import InferenceMetrics, TaskType
 from mind.inference.routing import StaticRouter
 from mind.repositories.models import ChangeProposal
+from mind.services.context_retrieval import (
+    ContextRetrievalService,
+    summarize_retrieval_for_prompt,
+)
 from mind.services.graph import GraphReadService
 from mind.services.proposals import ProposalService
 
@@ -27,6 +31,7 @@ class PlanningService:
     """Use case that drafts a pending ChangeProposal via InferencePipeline."""
 
     def __init__(self, session: Session, *, router: StaticRouter) -> None:
+        self._session = session
         self._graph = GraphReadService(session)
         self._proposals = ProposalService(session)
         self._pipeline = InferencePipeline(router)
@@ -48,11 +53,26 @@ class PlanningService:
             max_nodes=50,
         )
         base_revision = int(context["revision"])
+        retrieval = ContextRetrievalService(self._session).retrieve(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            query=prompt[:500],
+            top_k=8,
+            max_nodes=20,
+            expand_depth=1,
+            for_agent=True,
+            expected_revision=base_revision,
+        )
+        retrieval_summary = summarize_retrieval_for_prompt(retrieval)
 
         draft, metrics = self._pipeline.generate(
             task_type=task_type,
             output_schema=DraftProposalOutput,
-            input_data={"instruction": prompt, "project_context": context},
+            input_data={
+                "instruction": prompt,
+                "project_context": context,
+                "retrieval": retrieval_summary,
+            },
         )
 
         proposal, _created = self._proposals.create_proposal(

@@ -404,6 +404,7 @@ class ContextRegistryService:
                 target = by_id[edge.target_id]
                 dependencies.append(
                     {
+                        "edge_id": str(edge.id),
                         "direction": "outgoing",
                         "edge_type": edge.type,
                         "node_id": str(target.id),
@@ -415,6 +416,7 @@ class ContextRegistryService:
             elif edge.target_id == node.id and edge.source_id in by_id:
                 source = by_id[edge.source_id]
                 entry = {
+                    "edge_id": str(edge.id),
                     "direction": "incoming",
                     "edge_type": edge.type,
                     "node_id": str(source.id),
@@ -453,6 +455,8 @@ class ContextRegistryService:
 
         return {
             "revision": project.current_revision,
+            "project_id": str(project.id),
+            "graph_revision": project.current_revision,
             "node": {
                 "id": str(node.id),
                 "key": node.key,

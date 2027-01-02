@@ -38,6 +38,10 @@ from mind.repositories.edges import EdgeRepository
 from mind.repositories.models import PlanningSession, Project
 from mind.repositories.nodes import NodeRepository
 from mind.repositories.proposals import ProposalRepository
+from mind.services.context_retrieval import (
+    ContextRetrievalService,
+    summarize_retrieval_for_prompt,
+)
 from mind.services.proposals import ProposalService
 
 logging.basicConfig(stream=sys.stderr, level=logging.INFO)
@@ -211,6 +215,30 @@ class PlanningOrchestrator:
         )
         pending_rationales = [p.rationale for p in pending_props]
 
+        retrieval_summary: dict[str, Any] | None = None
+        try:
+            retrieval = ContextRetrievalService(self._session).retrieve(
+                workspace_id=workspace_id,
+                project_id=project.id,
+                query=planning_session.objective[:500],
+                top_k=8,
+                max_nodes=15,
+                expand_depth=1,
+                for_agent=True,
+            )
+            retrieval_summary = summarize_retrieval_for_prompt(
+                retrieval,
+                max_chars=2000,
+                max_citations=16,
+                max_relevance_items=8,
+            )
+        except MindError as exc:
+            logger.warning(
+                "planning_session=%s retrieval_unavailable=%s",
+                planning_session.id,
+                exc.code,
+            )
+
         def make_capability_node(
             cap_name: CapabilityName,
         ) -> Callable[[PlanningState], dict[str, Any]]:
@@ -233,6 +261,7 @@ class PlanningOrchestrator:
                     edges=working_edges,
                     pending_proposal_rationales=pending_rationales,
                     prior_operations=prior_ops_list,
+                    retrieval_summary=retrieval_summary,
                 )
                 refs_dicts = [
                     {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -9,6 +10,8 @@ import sys
 import uuid
 from typing import Any, Literal
 
+from mcp.server.auth.provider import AccessToken, TokenVerifier
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -34,20 +37,21 @@ from mind.domain.proposals import (
     RetireNodeOp,
     UpdateNodeOp,
 )
+from mind.intelligence.architecture_analysis import CodeArchitectureAnalyzer
+from mind.intelligence.datasets import DatasetRegistryService
+from mind.intelligence.indexing import RepositoryIndexer
+from mind.intelligence.model_registry import ModelRegistryService
+from mind.intelligence.predictive_ml import PredictiveMLService
 from mind.repositories.db import create_db_engine, create_session_factory
 from mind.repositories.models import AuditEvent
 from mind.repositories.nodes import NodeRepository
 from mind.repositories.projects import ProjectRepository
 from mind.services.actions import ActionService
 from mind.services.context_registry import ContextRegistryService
+from mind.services.context_retrieval import ContextRetrievalService
 from mind.services.graph import GraphReadService
 from mind.services.infrastructure import InfrastructureService
-from mind.intelligence.architecture_analysis import CodeArchitectureAnalyzer
-from mind.intelligence.datasets import DatasetRegistryService
-from mind.intelligence.indexing import RepositoryIndexer
-from mind.intelligence.model_registry import ModelRegistryService
-from mind.intelligence.predictive_ml import PredictiveMLService
-from mind.intelligence.retrieval import SemanticRetrievalService
+from mind.services.project_plan_service import ProjectPlanService
 from mind.services.proposals import ProposalService
 from mind.services.reports import ReportService
 
@@ -112,6 +116,10 @@ class ReportImplementationResultInput(_StrictModel):
     notes: str | None = None
 
 
+class GetProjectPlanInput(_StrictModel):
+    project_id: uuid.UUID
+
+
 class GetNodeContextInput(_StrictModel):
     project_id: uuid.UUID
     node_id: uuid.UUID
@@ -122,6 +130,19 @@ class SearchProjectContextInput(_StrictModel):
     query: str = Field(min_length=1, max_length=500)
     node_id: uuid.UUID | None = None
     attachment_types: list[str] | None = Field(default=None, max_length=16)
+
+
+class RetrieveProjectContextInput(_StrictModel):
+    project_id: uuid.UUID
+    query: str = Field(min_length=1, max_length=500)
+    node_types: list[str] | None = Field(default=None, max_length=12)
+    top_k: int = Field(default=8, ge=1, le=20)
+    max_nodes: int = Field(default=20, ge=1, le=50)
+    max_edges: int = Field(default=40, ge=0, le=100)
+    expand_depth: int = Field(default=1, ge=0, le=2)
+    include_code: bool = True
+    include_attachments: bool = True
+    expected_revision: int | None = Field(default=None, ge=0)
 
 
 class GetContextAttachmentInput(_StrictModel):
@@ -182,6 +203,29 @@ def _map_mind_error(exc: MindError) -> CallToolResult:
         code = "INVALID_OPERATION" if exc.code == "INVALID_OPERATION" else "VALIDATION_ERROR"
         return _err(code, exc.message, exc.details)
     return _err("INTERNAL_ERROR", exc.message, exc.details)
+
+
+def _apply_retrieval_contract(data: dict[str, Any], retrieval: dict[str, Any]) -> None:
+    """Add the shared provenance/relevance/uncertainty contract to a context payload."""
+    data.setdefault("project_id", retrieval["project_id"])
+    data.setdefault("graph_revision", retrieval["graph_revision"])
+    data.setdefault("node_ids", retrieval["node_ids"])
+    data.setdefault("edge_ids", retrieval["edge_ids"])
+    data.setdefault("citations", retrieval["citations"])
+    data.setdefault("uncertainty", retrieval["uncertainty"])
+    data.setdefault(
+        "relevance",
+        {
+            "nodes": [{"id": n["id"], **n["relevance"]} for n in retrieval["nodes"]],
+            "edges": [{"id": e["id"], **e["relevance"]} for e in retrieval["edges"]],
+            "attachments": [
+                {"id": a["id"], **a["relevance"]} for a in retrieval["attachments"]
+            ],
+            "code_chunks": [
+                {"id": c["chunk_id"], **c["relevance"]} for c in retrieval["code_chunks"]
+            ],
+        },
+    )
 
 
 def _audit_mcp_call(
@@ -340,12 +384,42 @@ def _translate_mcp_operations(
     return translated
 
 
+class _BearerTokenVerifier(TokenVerifier):
+    """Constant-time static bearer token verifier for remote streamable-http MCP."""
+
+    def __init__(self, expected_token: str) -> None:
+        self._expected_token = expected_token
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        if hmac.compare_digest(token.strip(), self._expected_token):
+            return AccessToken(
+                token=token,
+                client_id="mind-remote-mcp-client",
+                scopes=["mcp"],
+            )
+        return None
+
+
+def _mcp_network_config() -> tuple[str, int, str | None]:
+    host = os.environ.get("MIND_MCP_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    raw_port = os.environ.get("MIND_MCP_PORT", "8001").strip() or "8001"
+    try:
+        port = int(raw_port)
+    except ValueError as exc:
+        raise ValueError(f"Invalid MIND_MCP_PORT '{raw_port}': must be an integer.") from exc
+    token = os.environ.get("MIND_MCP_AUTH_TOKEN", "").strip() or None
+    return host, port, token
+
+
 def create_mcp_server(
     *,
     session_factory: sessionmaker[Session] | None = None,
     allowed_project_ids: set[str] | None = None,
+    host: str | None = None,
+    port: int | None = None,
+    auth_token: str | None = None,
 ) -> FastMCP:
-    """Create and configure Mind's stdio FastMCP server."""
+    """Create and configure Mind's FastMCP server (stdio or streamable-http)."""
     settings = get_settings()
     factory = session_factory or create_session_factory(create_db_engine(settings.database_url))
     allow_list = (
@@ -354,7 +428,22 @@ def create_mcp_server(
         else settings.allowed_project_id_set()
     )
 
-    mcp = FastMCP("mind")
+    cfg_host, cfg_port, cfg_token = _mcp_network_config()
+    bind_host = host or cfg_host
+    bind_port = port or cfg_port
+    bearer_token = auth_token if auth_token is not None else cfg_token
+
+    mcp_kwargs: dict[str, Any] = {"host": bind_host, "port": bind_port}
+    if bearer_token is not None:
+        resource_url = f"http://{bind_host}:{bind_port}"
+        mcp_kwargs["token_verifier"] = _BearerTokenVerifier(bearer_token)
+        mcp_kwargs["auth"] = AuthSettings(
+            issuer_url=resource_url,  # type: ignore[arg-type]
+            resource_server_url=resource_url,  # type: ignore[arg-type]
+            validate_token_resource=False,
+        )
+
+    mcp = FastMCP("mind", **mcp_kwargs)
 
     @mcp.tool()
     def get_project_context(
@@ -404,8 +493,131 @@ def create_mcp_server(
                     for d in docs
                     if d.id in approved_doc_ids and d.ingestion_status == "processed"
                 ]
+                plan_ctx = ProjectPlanService(session).get_agent_plan_context(
+                    workspace_id=ws_id, project_id=req.project_id
+                )
+                if plan_ctx is not None:
+                    data["project_plan"] = plan_ctx
                 rev = int(data.pop("revision"))
+                node_ids = [n["id"] for n in data["nodes"]]
+                edge_ids = [e["id"] for e in data["edges"]]
+                data.setdefault("project_id", data["project"]["id"])
+                data.setdefault("graph_revision", rev)
+                data.setdefault("node_ids", node_ids)
+                data.setdefault("edge_ids", edge_ids)
+                data["relevance"] = {
+                    "method": "approved_graph_expansion",
+                    "nodes": [
+                        {"id": n["id"], "score": 1.0, "method": "approved_graph"}
+                        for n in data["nodes"]
+                    ],
+                    "edges": [
+                        {"id": e["id"], "score": 1.0, "method": "approved_graph"}
+                        for e in data["edges"]
+                    ],
+                }
+                data["citations"] = [
+                    {
+                        "kind": "node",
+                        "id": n["id"],
+                        "provenance": n["provenance"],
+                        "source": f"graph:{n['key']}",
+                    }
+                    for n in data["nodes"]
+                ] + [
+                    {
+                        "kind": "edge",
+                        "id": e["id"],
+                        "provenance": e["provenance"],
+                        "source": f"graph_edge:{e['type']}",
+                    }
+                    for e in data["edges"]
+                ]
+                data["uncertainty"] = {
+                    "sources_unavailable": [],
+                    "missing_information": [] if data["nodes"] else ["Project graph has no approved nodes yet."],
+                    "notes": ["Bounded approved graph context; pending proposals are excluded."],
+                }
                 return _ok(data, rev)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def retrieve_project_context(
+        project_id: str,
+        query: str,
+        node_types: list[str] | None = None,
+        top_k: int = 8,
+        max_nodes: int = 20,
+        max_edges: int = 40,
+        expand_depth: int = 1,
+        include_code: bool = True,
+        include_attachments: bool = True,
+        expected_revision: int | None = None,
+    ) -> CallToolResult:
+        """Retrieve shared hybrid semantic, keyword, and graph context with provenance."""
+        try:
+            req = RetrieveProjectContextInput.model_validate(
+                {
+                    "project_id": project_id,
+                    "query": query,
+                    "node_types": node_types,
+                    "top_k": top_k,
+                    "max_nodes": max_nodes,
+                    "max_edges": max_edges,
+                    "expand_depth": expand_depth,
+                    "include_code": include_code,
+                    "include_attachments": include_attachments,
+                    "expected_revision": expected_revision,
+                }
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                result = ContextRetrievalService(session).retrieve(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    query=req.query,
+                    top_k=req.top_k,
+                    max_nodes=req.max_nodes,
+                    max_edges=req.max_edges,
+                    expand_depth=req.expand_depth,
+                    node_types=req.node_types,
+                    include_code=req.include_code,
+                    include_attachments=req.include_attachments,
+                    for_agent=True,
+                    expected_revision=req.expected_revision,
+                )
+                rev = int(result["graph_revision"])
+                return _ok(result, rev)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_project_plan(project_id: str) -> CallToolResult:
+        """Retrieve the latest approved plan, technology stack, requirements, and tasks."""
+        try:
+            req = GetProjectPlanInput.model_validate({"project_id": project_id})
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(req.project_id)
+                assert project is not None
+                ctx = ProjectPlanService(session).get_agent_plan_context(
+                    workspace_id=ws_id, project_id=req.project_id
+                )
+                if ctx is None:
+                    raise NotFoundError(
+                        "No saved project plan exists for this project.",
+                        details={"project_id": str(req.project_id)},
+                    )
+                return _ok(ctx, project.current_revision)
         except ValidationError as exc:
             return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
         except MindError as exc:
@@ -431,6 +643,37 @@ def create_mcp_server(
                     task_id=req.task_id,
                 )
                 rev = int(data.pop("revision"))
+                task = data.get("task")
+                if task:
+                    retrieval = ContextRetrievalService(session).retrieve(
+                        workspace_id=ws_id,
+                        project_id=req.project_id,
+                        query=f"{task.get('title', '')} {json.dumps(task.get('data', {}))}"[:500],
+                        top_k=5,
+                        max_nodes=15,
+                        expand_depth=1,
+                        expected_revision=rev,
+                    )
+                    data["retrieval"] = retrieval
+                    _apply_retrieval_contract(data, retrieval)
+                else:
+                    data.setdefault("project_id", str(req.project_id))
+                    data.setdefault("graph_revision", rev)
+                    data.setdefault("node_ids", [])
+                    data.setdefault("edge_ids", [])
+                    data.setdefault(
+                        "relevance",
+                        {"method": "task_lookup", "nodes": [], "edges": []},
+                    )
+                    data.setdefault("citations", [])
+                    data.setdefault(
+                        "uncertainty",
+                        {
+                            "sources_unavailable": [],
+                            "missing_information": ["No ready implementation task found."],
+                            "notes": [],
+                        },
+                    )
                 return _ok(data, rev)
         except ValidationError as exc:
             return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
@@ -536,19 +779,51 @@ def create_mcp_server(
                     node_ids=req.node_ids,
                     operations=domain_ops,
                 )
+                affected_items = [
+                    {
+                        "node_id": str(id_by_key[item.node_key]),
+                        "node_key": item.node_key,
+                        "distance": item.distance,
+                        "path": item.path,
+                    }
+                    for item in impact.items
+                    if item.node_key in id_by_key
+                ]
                 return _ok(
                     {
-                        "affected": [
-                            {
-                                "node_id": str(id_by_key[item.node_key]),
-                                "node_key": item.node_key,
-                                "distance": item.distance,
-                                "path": item.path,
-                            }
-                            for item in impact.items
-                            if item.node_key in id_by_key
-                        ],
+                        "project_id": str(req.project_id),
+                        "graph_revision": rev,
+                        "affected": affected_items,
                         "truncated": impact.truncated,
+                        "node_ids": [item["node_id"] for item in affected_items],
+                        "edge_ids": [],
+                        "relevance": {
+                            "method": "deterministic_impact",
+                            "nodes": [
+                                {
+                                    "id": item["node_id"],
+                                    "score": round(1 / (1 + float(str(item["distance"]))), 4),
+                                    "distance": item["distance"],
+                                    "method": "deterministic_impact",
+                                }
+                                for item in affected_items
+                            ],
+                            "edges": [],
+                        },
+                        "citations": [
+                            {
+                                "kind": "node",
+                                "id": item["node_id"],
+                                "provenance": "graph",
+                                "source": f"graph:{item['node_key']}",
+                            }
+                            for item in affected_items
+                        ],
+                        "uncertainty": {
+                            "sources_unavailable": [],
+                            "missing_information": [] if affected_items else ["No affected nodes found."],
+                            "notes": ["Deterministic impact over the approved project graph."],
+                        },
                     },
                     rev,
                 )
@@ -665,6 +940,82 @@ def create_mcp_server(
                     for_agent=True,
                 )
                 rev = int(data.pop("revision"))
+                node_block = data["node"]
+                related_ids = [
+                    d["node_id"] for d in data["dependencies"]
+                ] + [t["id"] for t in data["implementation_tasks"]]
+                node_ids = list(dict.fromkeys([node_block["id"], *related_ids]))
+                edge_ids = list(
+                    dict.fromkeys(
+                        d["edge_id"] for d in data["dependencies"] if d.get("edge_id")
+                    )
+                )
+                data.setdefault("project_id", str(req.project_id))
+                data.setdefault("graph_revision", rev)
+                data.setdefault("node_ids", node_ids)
+                data.setdefault("edge_ids", edge_ids)
+                data.setdefault(
+                    "relevance",
+                    {
+                        "method": "node_scoped_graph",
+                        "nodes": [
+                            {
+                                "id": node_block["id"],
+                                "score": 1.0,
+                                "method": "node_scoped_graph",
+                            }
+                        ]
+                        + [
+                            {
+                                "id": item_id,
+                                "score": 0.5,
+                                "method": "node_scoped_graph_neighbor",
+                            }
+                            for item_id in node_ids
+                            if item_id != node_block["id"]
+                        ],
+                        "edges": [
+                            {
+                                "id": edge_id,
+                                "score": 0.5,
+                                "method": "node_scoped_graph_neighbor",
+                            }
+                            for edge_id in edge_ids
+                        ],
+                    },
+                )
+                data.setdefault(
+                    "citations",
+                    [
+                        {
+                            "kind": "node",
+                            "id": node_block["id"],
+                            "provenance": node_block["provenance"],
+                            "source": f"graph:{node_block['key']}",
+                        }
+                    ]
+                    + [
+                        {
+                            "kind": "attachment",
+                            "id": att["id"],
+                            "provenance": att.get("provenance", ""),
+                            "source": att.get("external_ref") or f"attachment:{att.get('attachment_type', '')}",
+                        }
+                        for att in data["attachment_references"]
+                    ],
+                )
+                data.setdefault(
+                    "uncertainty",
+                    {
+                        "sources_unavailable": [],
+                        "missing_information": (
+                            []
+                            if data["attachment_references"] or data["dependencies"]
+                            else ["No attachments or related nodes found for this node."]
+                        ),
+                        "notes": ["Node-scoped graph context."],
+                    },
+                )
                 _audit_mcp_call(
                     session,
                     project_id=req.project_id,
@@ -706,15 +1057,20 @@ def create_mcp_server(
                     attachment_types=req.attachment_types,
                     for_agent=True,
                 )
-                code_hits = SemanticRetrievalService(session).search(
+                rev = int(data.pop("revision"))
+                retrieval = ContextRetrievalService(session).retrieve(
                     workspace_id=ws_id,
                     project_id=req.project_id,
                     query=req.query,
                     top_k=5,
-                    use_reranker=False,
+                    max_nodes=15,
+                    expand_depth=1,
+                    for_agent=True,
+                    expected_revision=rev,
                 )
-                data["code_results"] = code_hits.get("results", [])
-                rev = int(data.pop("revision"))
+                data["retrieval"] = retrieval
+                data["code_results"] = retrieval["code_chunks"]
+                _apply_retrieval_contract(data, retrieval)
                 return _ok(data, rev)
         except ValidationError as exc:
             return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
@@ -740,7 +1096,36 @@ def create_mcp_server(
                     attachment_id=req.attachment_id,
                     for_agent=True,
                 )
-                return _ok({"attachment": data}, project.current_revision)
+                payload = {
+                    "attachment": data,
+                    "project_id": str(req.project_id),
+                    "graph_revision": project.current_revision,
+                    "node_ids": [data["node_id"]] if data.get("node_id") else [],
+                    "edge_ids": [],
+                    "relevance": {
+                        "attachments": [
+                            {
+                                "id": data["id"],
+                                "score": 1.0,
+                                "method": "direct_attachment_read",
+                            }
+                        ]
+                    },
+                    "citations": [
+                        {
+                            "kind": "attachment",
+                            "id": data["id"],
+                            "provenance": data.get("provenance", ""),
+                            "source": data.get("external_ref") or f"attachment:{data.get('attachment_type', '')}",
+                        }
+                    ],
+                    "uncertainty": {
+                        "sources_unavailable": [],
+                        "missing_information": [],
+                        "notes": ["Direct attachment read."],
+                    },
+                }
+                return _ok(payload, project.current_revision)
         except ValidationError as exc:
             return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
         except MindError as exc:
@@ -1043,6 +1428,19 @@ def create_mcp_server(
                 [{"id": str(n.id), "key": n.key, "title": n.title, "data": n.data} for n in nodes]
             )
 
+    @mcp.resource("mind://projects/{project_id}/plan")
+    def resource_project_plan(project_id: str) -> str:
+        """Read-only project plan, approved stack, and generated workspace definition resource."""
+        pid = uuid.UUID(project_id)
+        with factory() as session:
+            ws_id = _resolve_allowed_project(
+                session, project_id=pid, allowed_project_ids=allow_list
+            )
+            ctx = ProjectPlanService(session).get_agent_plan_context(
+                workspace_id=ws_id, project_id=pid
+            )
+            return json.dumps(ctx or {})
+
     @mcp.resource("mind://projects/{project_id}/conventions")
     def resource_conventions(project_id: str) -> str:
         """Read-only project conventions and planning metadata."""
@@ -1065,10 +1463,11 @@ def create_mcp_server(
         """Prompt workflow to retrieve and implement the next task from Mind."""
         return (
             f"1. Call get_project_context(project_id='{project_id}') for overview.\n"
-            f"2. Call get_implementation_task(project_id='{project_id}') to pick the next task.\n"
-            "3. For each related node, call get_node_context and list_node_tools.\n"
-            "4. Fetch only required attachments via get_context_attachment.\n"
-            "5. Implement, run tests, and call report_implementation_result."
+            f"2. Call retrieve_project_context(project_id='{project_id}', query=...) for hybrid context.\n"
+            f"3. Call get_implementation_task(project_id='{project_id}') to pick the next task.\n"
+            "4. For each related node, call get_node_context and list_node_tools.\n"
+            "5. Fetch only required attachments via get_context_attachment.\n"
+            "6. Implement, run tests, and call report_implementation_result."
         )
 
     @mcp.prompt()
@@ -1117,8 +1516,15 @@ def main() -> None:
     elif os.environ.get("MIND_MCP_TRANSPORT", "").strip().lower() == "streamable-http":
         transport = "streamable-http"
 
-    logger.info("Starting Mind MCP server (%s)", transport)
-    server = create_mcp_server()
+    host, port, token = _mcp_network_config()
+    if transport == "streamable-http" and host not in {"127.0.0.1", "localhost", "::1"} and not token:
+        raise RuntimeError(
+            "Refusing to bind streamable-http MCP to a non-loopback host without "
+            "MIND_MCP_AUTH_TOKEN set."
+        )
+
+    logger.info("Starting Mind MCP server (%s on %s:%s)", transport, host, port)
+    server = create_mcp_server(host=host, port=port, auth_token=token)
     server.run(transport=transport)
 
 

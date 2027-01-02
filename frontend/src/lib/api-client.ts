@@ -240,7 +240,7 @@ export async function apiRequest<TResponse, TBody = unknown>(
         continue;
       }
       throw new ApiError(
-        `Cannot reach Mind backend at ${getApiBaseUrl()}. Ensure FastAPI is running.`,
+        `Cannot reach Mind backend at ${getApiBaseUrl() || "the local API proxy"}. Ensure FastAPI is running.`,
         {
           status: 0,
           code: "backend_unreachable",
