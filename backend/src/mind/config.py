@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     mind_indexing_batch_size: int = Field(default=16)
     mind_retrieval_top_k: int = Field(default=30)
     mind_rerank_top_k: int = Field(default=10)
+    mind_retrieval_rerank_enabled: bool = Field(default=False)
+    mind_retrieval_max_nodes: int = Field(default=20)
+    mind_retrieval_max_edges: int = Field(default=40)
+    mind_retrieval_expand_depth: int = Field(default=1)
+    mind_retrieval_max_context_chars: int = Field(default=8000)
 
     @model_validator(mode="after")
     def _validate_startup_config(self) -> "Settings":
