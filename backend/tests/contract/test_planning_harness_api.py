@@ -130,7 +130,10 @@ def test_planning_sessions_rest_contract(pg_factory: sessionmaker[Session]) -> N
         inference_router=router,
     )
 
+    from tests.contract.conftest import authenticate_test_client
+
     with TestClient(app) as client:
+        authenticate_test_client(client)
         ws = client.post("/api/v1/workspaces", json={"name": "Harness API WS"}).json()
         proj = client.post(
             f"/api/v1/workspaces/{ws['id']}/projects",

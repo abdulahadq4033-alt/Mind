@@ -91,7 +91,22 @@ def test_mcp_tool_surface_and_cross_agent_workflow(pg_factory: sessionmaker[Sess
         "propose_architecture_change",
         "check_architecture_impact",
         "report_implementation_result",
+        "propose_workspace_action",
+        "get_node_context",
+        "search_project_context",
+        "get_context_attachment",
+        "list_node_tools",
+        "check_tool_requirements",
+        "request_context_update",
+        "get_intelligence_summary",
+        "get_infrastructure_blueprint",
+        "list_infrastructure_components",
+        "get_infrastructure_dependencies",
+        "generate_infrastructure_config",
     }
+
+    prompts = asyncio.run(mcp.list_prompts())
+    assert len(prompts) == 5
 
     # 1. Disallowed project returns FORBIDDEN_PROJECT.
     forbidden_res, is_err = _parse_result(
@@ -306,3 +321,131 @@ def test_mcp_tool_surface_and_cross_agent_workflow(pg_factory: sessionmaker[Sess
     )
     assert is_err is True
     assert not_found_res["error"]["code"] == "NOT_FOUND"
+
+    # 8. Context Registry: attach spec, tool, and human_only note; verify MCP retrieval & permissions.
+    from mind.services.context_registry import ContextRegistryService
+
+    with pg_factory() as session:
+        reg = ContextRegistryService(session)
+        spec_att = reg.attach_context(
+            workspace_id=ws_id,
+            project_id=allowed_id,
+            node_id=uuid.UUID(ent_node["id"]),
+            attachment_type="specification",
+            title="User Schema Spec",
+            content="id UUID PK, email TEXT UNIQUE",
+        )
+        reg.attach_context(
+            workspace_id=ws_id,
+            project_id=allowed_id,
+            node_id=uuid.UUID(ent_node["id"]),
+            attachment_type="mcp_tool_reference",
+            title="DB Inspector",
+            content="Inspects database tables",
+            external_ref="postgres.inspect",
+            metadata_payload={
+                "tool_id": "postgres.inspect",
+                "required_permissions": ["db:read"],
+                "confirmation_required": False,
+                "available": True,
+            },
+        )
+        private_att = reg.attach_context(
+            workspace_id=ws_id,
+            project_id=allowed_id,
+            node_id=uuid.UUID(ent_node["id"]),
+            attachment_type="specification",
+            title="Private Admin Note",
+            content="Human-only note",
+            permission_scope="human_only",
+        )
+        spec_id, private_id = str(spec_att.id), str(private_att.id)
+
+    node_ctx_res, is_err = _parse_result(
+        asyncio.run(
+            mcp.call_tool(
+                "get_node_context",
+                {"project_id": str(allowed_id), "node_id": ent_node["id"]},
+            )
+        )
+    )
+    assert is_err is False
+    assert len(node_ctx_res["data"]["attachment_references"]) == 1
+    assert node_ctx_res["data"]["attachment_references"][0]["id"] == spec_id
+    assert len(node_ctx_res["data"]["associated_tools"]) == 1
+
+    search_res, is_err = _parse_result(
+        asyncio.run(
+            mcp.call_tool(
+                "search_project_context",
+                {"project_id": str(allowed_id), "query": "UUID PK"},
+            )
+        )
+    )
+    assert is_err is False
+    assert search_res["data"]["total_matches"] == 1
+    assert search_res["data"]["results"][0]["id"] == spec_id
+
+    att_res, is_err = _parse_result(
+        asyncio.run(
+            mcp.call_tool(
+                "get_context_attachment",
+                {"project_id": str(allowed_id), "attachment_id": spec_id},
+            )
+        )
+    )
+    assert is_err is False
+    assert att_res["data"]["attachment"]["content"] == "id UUID PK, email TEXT UNIQUE"
+
+    priv_res, is_err = _parse_result(
+        asyncio.run(
+            mcp.call_tool(
+                "get_context_attachment",
+                {"project_id": str(allowed_id), "attachment_id": private_id},
+            )
+        )
+    )
+    assert is_err is True
+    assert priv_res["error"]["code"] == "FORBIDDEN_PROJECT"
+
+    tools_res, is_err = _parse_result(
+        asyncio.run(
+            mcp.call_tool(
+                "list_node_tools",
+                {"project_id": str(allowed_id), "node_id": ent_node["id"]},
+            )
+        )
+    )
+    assert is_err is False
+    assert tools_res["data"]["tools"][0]["tool_id"] == "postgres.inspect"
+
+    req_res, is_err = _parse_result(
+        asyncio.run(
+            mcp.call_tool(
+                "check_tool_requirements",
+                {"project_id": str(allowed_id), "tool_id": "postgres.inspect"},
+            )
+        )
+    )
+    assert is_err is False
+    assert req_res["data"]["available"] is True
+
+    ctx_upd_res, is_err = _parse_result(
+        asyncio.run(
+            mcp.call_tool(
+                "request_context_update",
+                {
+                    "project_id": str(allowed_id),
+                    "node_id": ent_node["id"],
+                    "title": "Add index",
+                    "attachment_type": "specification",
+                    "proposed_content": "Add unique index on email",
+                    "reason": "Performance",
+                    "idempotency_key": "ctx-upd-1",
+                },
+            )
+        )
+    )
+    assert is_err is False
+    assert ctx_upd_res["data"]["status"] == "pending"
+    assert ctx_upd_res["data"]["requires_human_approval"] is True

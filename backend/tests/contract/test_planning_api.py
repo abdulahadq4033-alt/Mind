@@ -82,7 +82,10 @@ def test_planning_draft_creates_pending_proposal_only(
         inference_router=router,
     )
 
+    from tests.contract.conftest import authenticate_test_client
+
     with TestClient(app) as client:
+        authenticate_test_client(client)
         ws = client.post("/api/v1/workspaces", json={"name": "Plan WS"}).json()
         proj = client.post(
             f"/api/v1/workspaces/{ws['id']}/projects",
@@ -117,7 +120,10 @@ def test_core_features_work_without_provider_configured(
         Settings(environment="test", groq_api_key=None, local_model_url=None),
         session_factory=pg_factory,
     )
+    from tests.contract.conftest import authenticate_test_client
+
     with TestClient(app) as client:
+        authenticate_test_client(client)
         ws = client.post("/api/v1/workspaces", json={"name": "NoAI WS"})
         assert ws.status_code == 201
         proj = client.post(

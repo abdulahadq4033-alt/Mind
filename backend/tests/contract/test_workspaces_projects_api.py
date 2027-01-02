@@ -38,7 +38,10 @@ def client() -> Generator[TestClient, None, None]:
     engine = create_db_engine(settings.test_database_url)
     factory = create_session_factory(engine)
     app = create_app(Settings(environment="test"), session_factory=factory)
+    from tests.contract.conftest import authenticate_test_client
+
     with TestClient(app) as test_client:
+        authenticate_test_client(test_client)
         yield test_client
     engine.dispose()
 

@@ -60,6 +60,12 @@ class ForbiddenError(MindError):
     code = "forbidden"
 
 
+class UnauthorizedError(MindError):
+    """Authentication is required or credentials/session are invalid."""
+
+    code = "unauthorized"
+
+
 class ProviderError(MindError):
     """External or local inference provider failed or is unconfigured."""
 
@@ -70,3 +76,9 @@ class RateLimitError(ProviderError):
     """Inference provider returned HTTP 429 rate limit."""
 
     code = "rate_limited"
+
+
+class PayloadTooLargeError(ProviderError):
+    """Inference request exceeded provider payload or token limit (HTTP 413)."""
+
+    code = "payload_too_large"

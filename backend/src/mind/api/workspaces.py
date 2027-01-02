@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, Query, status
 
-from mind.api.deps import DbSession
+from mind.api.deps import CurrentUser, DbSession
 from mind.api.schemas import (
     WorkspaceCreate,
     WorkspaceListResponse,
@@ -21,23 +21,29 @@ router = APIRouter(prefix="/api/v1/workspaces", tags=["workspaces"])
 @router.post("", response_model=WorkspaceResponse, status_code=status.HTTP_201_CREATED)
 def create_workspace(
     payload: WorkspaceCreate,
+    current_user: CurrentUser,
     session: DbSession,
 ) -> WorkspaceResponse:
-    """Create a new workspace."""
-    workspace = WorkspaceService(session).create_workspace(name=payload.name)
+    """Create a new workspace owned by the authenticated user."""
+    workspace = WorkspaceService(session).create_workspace(
+        name=payload.name,
+        owner_id=current_user.id,
+    )
     return WorkspaceResponse.model_validate(workspace)
 
 
 @router.get("", response_model=WorkspaceListResponse)
 def list_workspaces(
+    current_user: CurrentUser,
     session: DbSession,
     limit: int = Query(default=50, ge=1, le=100),
     cursor: str | None = Query(default=None),
 ) -> WorkspaceListResponse:
-    """List workspaces with cursor pagination."""
+    """List workspaces owned by the authenticated user."""
     items, next_cursor = WorkspaceService(session).list_workspaces(
         limit=limit,
         cursor=parse_cursor(cursor),
+        owner_id=current_user.id,
     )
     return WorkspaceListResponse(
         items=[WorkspaceResponse.model_validate(item) for item in items],
@@ -48,8 +54,12 @@ def list_workspaces(
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)
 def get_workspace(
     workspace_id: uuid.UUID,
+    current_user: CurrentUser,
     session: DbSession,
 ) -> WorkspaceResponse:
-    """Fetch a single workspace by ID."""
-    workspace = WorkspaceService(session).get_workspace(workspace_id)
+    """Fetch a single workspace owned by the authenticated user."""
+    workspace = WorkspaceService(session).get_workspace(
+        workspace_id,
+        owner_id=current_user.id,
+    )
     return WorkspaceResponse.model_validate(workspace)

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "mind": {
+      "command": "C:\\Users\\Abdul Ahad Q\\Desktop\\Mind\\backend\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "mind.mcp.server"],
+      "cwd": "C:\\Users\\Abdul Ahad Q\\Desktop\\Mind\\backend",
+      "env": {
+        "PYTHONPATH": "C:\\Users\\Abdul Ahad Q\\Desktop\\Mind\\backend\\src",
+        "DATABASE_URL": "postgresql+psycopg://mind:mind_dev_password@127.0.0.1:5433/mind"
+      }
+    }
+  }
+}

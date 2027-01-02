@@ -53,6 +53,24 @@ class ProjectCreate(BaseModel):
     """Payload to create a project inside a workspace."""
 
     name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    template_id: str = Field(default="blank", max_length=64)
+    status: str = Field(default="Active", max_length=32)
+    category: str | None = Field(default=None, max_length=120)
+    workspace_state: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProjectUpdate(BaseModel):
+    """Payload to update project metadata or workspace state."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    status: str | None = Field(default=None, max_length=32)
+    category: str | None = Field(default=None, max_length=120)
+    workspace_state: dict[str, Any] | None = None
+    touch_accessed: bool = False
+    activity_kind: str | None = Field(default=None, max_length=32)
+    activity_message: str | None = Field(default=None, max_length=500)
 
 
 class ProjectResponse(BaseModel):
@@ -63,7 +81,35 @@ class ProjectResponse(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     name: str
+    description: str = ""
+    template_id: str = "blank"
+    status: str = "Active"
+    category: str | None = None
+    workspace_state: dict[str, Any] = Field(default_factory=dict)
     current_revision: int
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    last_accessed_at: datetime | None = None
+
+
+class ActivityEventResponse(BaseModel):
+    """Serialized activity log entry."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    project_id: uuid.UUID
+    project_name: str
+    kind: str
+    message: str
+    created_at: datetime
+
+
+class ActivityListResponse(BaseModel):
+    """List of recent workspace activity events."""
+
+    items: list[ActivityEventResponse]
 
 
 class ProjectListResponse(BaseModel):
@@ -322,6 +368,48 @@ class NodeImpactAnalysisResponse(BaseModel):
     upstream_dependencies: list[str]
     downstream_dependents: list[str]
     shortest_paths: dict[str, list[str]]
+
+
+class SelectionItemInput(BaseModel):
+    """Selected workspace element passed by the unified frontend SelectionContext."""
+
+    id: str = Field(min_length=1, max_length=220)
+    kind: str = Field(min_length=1, max_length=64)
+    module: str = Field(default="architecture", max_length=64)
+    name: str = Field(min_length=1, max_length=300)
+    description: str | None = Field(default=None, max_length=2000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class GraphQueryRequest(BaseModel):
+    """Grounded natural-language query or modification request over Project Context Graph."""
+
+    prompt: str = Field(min_length=1, max_length=2000)
+    nodes: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+    edges: list[dict[str, Any]] = Field(default_factory=list, max_length=1000)
+    history: list[dict[str, str]] = Field(default_factory=list, max_length=20)
+    selections: list[SelectionItemInput] = Field(default_factory=list, max_length=20)
+    pending_proposal: dict[str, Any] | None = None
+
+
+class GraphQueryEngineInfo(BaseModel):
+    """Metadata describing which engine answered a graph query."""
+
+    mode: str
+    label: str
+    note: str
+    model: str | None = None
+
+
+class GraphQueryResponse(BaseModel):
+    """Structured answer referencing matching graph node and edge IDs."""
+
+    answer: str
+    node_ids: list[str] = Field(default_factory=list)
+    edge_ids: list[str] = Field(default_factory=list)
+    proposal: dict[str, Any] | None = None
+    action_proposal: dict[str, Any] | None = None
+    engine: GraphQueryEngineInfo
 
 
 class PlanningSessionCreateRequest(BaseModel):

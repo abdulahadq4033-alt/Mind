@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import Generator
 from pathlib import Path
 
@@ -39,7 +40,11 @@ def graph_client() -> Generator[tuple[TestClient, sessionmaker[Session]], None, 
     engine = create_db_engine(settings.test_database_url)
     factory = create_session_factory(engine)
     app = create_app(Settings(environment="test"), session_factory=factory)
+    from tests.contract.conftest import authenticate_test_client
+
     with TestClient(app) as client:
+        user_id = authenticate_test_client(client)
+        client.headers["X-Test-User-Id"] = str(user_id)
         yield client, factory
     engine.dispose()
 
@@ -49,9 +54,10 @@ def test_list_and_get_nodes_and_edges_with_isolation(
 ) -> None:
     """Nodes and edges endpoints support filtering, pagination, and workspace isolation."""
     client, factory = graph_client
+    owner_id = uuid.UUID(client.headers["X-Test-User-Id"])
     with factory() as session:
-        ws1 = Workspace(name="Graph WS 1")
-        ws2 = Workspace(name="Graph WS 2")
+        ws1 = Workspace(name="Graph WS 1", owner_id=owner_id)
+        ws2 = Workspace(name="Graph WS 2", owner_id=owner_id)
         session.add_all([ws1, ws2])
         session.flush()
 

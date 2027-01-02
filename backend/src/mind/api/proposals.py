@@ -5,9 +5,9 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
-from mind.api.deps import DbSession
+from mind.api.deps import DbSession, require_owned_workspace
 from mind.api.schemas import (
     ApprovalResponse,
     ApprovalResultResponse,
@@ -29,6 +29,7 @@ from mind.services.proposals import ProposalService
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/projects/{project_id}",
     tags=["proposals"],
+    dependencies=[Depends(require_owned_workspace)],
 )
 
 
