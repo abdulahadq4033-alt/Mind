@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.mind_models/
+.mind_datasets/
+.env
+.env.*
+*.log
+_stage_phase4.py
+tests/
+evals/

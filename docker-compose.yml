@@ -9,15 +9,144 @@ services:
       POSTGRES_USER: ${MIND_POSTGRES_USER:-mind}
       POSTGRES_PASSWORD: ${MIND_POSTGRES_PASSWORD:-mind_dev_password}
       POSTGRES_DB: ${MIND_POSTGRES_DB:-mind}
-      MIND_POSTGRES_TEST_DB: ${MIND_POSTGRES_TEST_DB:-mind_test}
+      POSTGRES_TEST_DB: ${MIND_POSTGRES_TEST_DB:-mind_test}
     volumes:
       - mind_pgdata:/var/lib/postgresql/data
       - ./docker/init-test-db.sh:/docker-entrypoint-initdb.d/init-test-db.sh:ro
+    networks:
+      - mind_net
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${MIND_POSTGRES_USER:-mind} -d ${MIND_POSTGRES_DB:-mind}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: mind-migrate
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${MIND_POSTGRES_USER:-mind}:${MIND_POSTGRES_PASSWORD:-mind_dev_password}@postgres:5432/${MIND_POSTGRES_DB:-mind}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - mind_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: mind-backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MIND_BACKEND_PORT:-8000}:8000"
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      ENABLE_DEMO_AUTH: ${ENABLE_DEMO_AUTH:-true}
+      DATABASE_URL: postgresql+psycopg://${MIND_POSTGRES_USER:-mind}:${MIND_POSTGRES_PASSWORD:-mind_dev_password}@postgres:5432/${MIND_POSTGRES_DB:-mind}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_BASE_URL: ${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      LOCAL_MODEL_URL: ${LOCAL_MODEL_URL:-}
+      LOCAL_MODEL_NAME: ${LOCAL_MODEL_NAME:-llama3.2}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      MIND_INTELLIGENCE_ENABLED: ${MIND_INTELLIGENCE_ENABLED:-true}
+      MIND_EMBEDDING_MODEL: ${MIND_EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      MIND_RETRIEVAL_RERANK_ENABLED: ${MIND_RETRIEVAL_RERANK_ENABLED:-false}
+      MIND_RETRIEVAL_MAX_CONTEXT_CHARS: ${MIND_RETRIEVAL_MAX_CONTEXT_CHARS:-8000}
+      MIND_DOCUMENT_STORAGE_DIR: /app/data/documents
+      MIND_MODEL_CACHE_DIR: /app/.mind_models
+    volumes:
+      - mind_docs:/app/data/documents
+      - mind_models:/app/.mind_models
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - mind_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  mcp:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: mind-mcp
+    restart: unless-stopped
+    command: ["python", "-m", "mind.mcp.server", "--transport", "streamable-http"]
+    ports:
+      - "${MIND_MCP_BIND_IP:-127.0.0.1}:${MIND_MCP_PORT:-8001}:8001"
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://${MIND_POSTGRES_USER:-mind}:${MIND_POSTGRES_PASSWORD:-mind_dev_password}@postgres:5432/${MIND_POSTGRES_DB:-mind}
+      MCP_ALLOWED_PROJECT_IDS: ${MCP_ALLOWED_PROJECT_IDS:-}
+      MIND_MCP_TRANSPORT: streamable-http
+      MIND_MCP_HOST: 0.0.0.0
+      MIND_MCP_PORT: 8001
+      MIND_MCP_AUTH_TOKEN: ${MIND_MCP_AUTH_TOKEN:-mind-local-dev-token-change-me}
+      MIND_EMBEDDING_MODEL: ${MIND_EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      MIND_RETRIEVAL_RERANK_ENABLED: ${MIND_RETRIEVAL_RERANK_ENABLED:-false}
+      MIND_MODEL_CACHE_DIR: /app/.mind_models
+    volumes:
+      - mind_models:/app/.mind_models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - mind_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8001), timeout=3); s.close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://127.0.0.1:8000}
+        INTERNAL_API_URL: http://backend:8000
+    container_name: mind-frontend
+    restart: unless-stopped
+    ports:
+      - "${MIND_FRONTEND_PORT:-3000}:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://127.0.0.1:8000}
+      INTERNAL_API_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - mind_net
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+networks:
+  mind_net:
+    driver: bridge
+
 volumes:
   mind_pgdata:
+  mind_docs:
+  mind_models:

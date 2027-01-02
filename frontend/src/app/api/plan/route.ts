@@ -104,7 +104,11 @@ export async function POST(request: Request) {
           // Query FastAPI project-aware classification & research engine when available.
           let backendSpec: Record<string, unknown> | null = null;
           try {
-            const apiUrl = (process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
+            const apiUrl = (
+              process.env.INTERNAL_API_URL ??
+              process.env.NEXT_PUBLIC_API_URL ??
+              "http://127.0.0.1:8000"
+            ).replace(/\/+$/, "");
             const beResp = await fetch(`${apiUrl}/api/v1/planning/generate`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },

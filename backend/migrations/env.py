@@ -66,6 +66,8 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         _stamp_legacy_baseline(connection)
+        if connection.in_transaction():
+            connection.commit()
         context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():

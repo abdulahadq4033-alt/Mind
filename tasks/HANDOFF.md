@@ -1,12 +1,12 @@
 # Handoff
 
-Last updated: 2027-01-02, completed GraphRAG audit/fixes, documentation/converter hardening, README rewrite, local service startup, and streamable-http MCP validation
+Last updated: 2027-01-02, implemented and verified one-command Docker Compose deployment for Mind
 
 | Field | Value |
 |---|---|
-| Active phase | End-to-End Integration & Remote MCP Milestone |
-| Active task | GraphRAG, README, local startup, and local streamable-http MCP verified; remote Laptop B Tailscale test pending |
-| Last completed task | GraphRAG audit/fixes (`documentation.py`, `converter.py`, `context_registry.py`, tests), `MIND_MCP_HOST`/`MIND_MCP_PORT`/`MIND_MCP_AUTH_TOKEN` support in `mind.mcp.server`, `README.md` & `.gitignore` update, `alembic upgrade head` (`0014`), live REST + MCP verification |
+| Active phase | Docker Compose Deployment & Remote MCP Milestone |
+| Active task | Docker Compose stack verified end-to-end; README updated; awaiting approval to commit and push |
+| Last completed task | Added `backend/Dockerfile` (CPU PyTorch), `frontend/Dockerfile` (Next.js standalone), `.dockerignore`s, `INTERNAL_API_URL` proxy support in `next.config.ts`/`api/plan`, full `docker-compose.yml` (`postgres`, `migrate`, `backend`, `mcp`, `frontend`), fixed `migrations/env.py` SQLAlchemy 2.0 autobegin rollback bug, verified `alembic_version=0014`, health checks, frontend proxy, GraphRAG, and authenticated MCP |
 | Current branch | `feat/frontend-backend-integration` |
 | Latest commit | See `git log -1` on `feat/frontend-backend-integration` |
 
