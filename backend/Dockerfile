@@ -35,7 +35,9 @@ RUN useradd --create-home --shell /bin/bash mind \
     && chown -R mind:mind /app
 
 COPY --from=builder /opt/venv /opt/venv
-RUN /opt/venv/bin/playwright install chromium --with-deps
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && /opt/venv/bin/playwright install chromium --with-deps \
+    && rm -rf /var/lib/apt/lists/*
 COPY --chown=mind:mind alembic.ini ./
 COPY --chown=mind:mind migrations ./migrations
 COPY --chown=mind:mind src ./src
