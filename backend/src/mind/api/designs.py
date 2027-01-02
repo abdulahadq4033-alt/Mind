@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from mind.api.deps import CurrentUser, DbSession, require_owned_workspace
@@ -17,7 +17,11 @@ from mind.domain.errors import ProviderError
 from mind.inference.context_budget import ContextManager, ContextSection
 from mind.inference.port import TaskType
 from mind.inference.routing import StaticRouter
+from mind.design.reconcile import reconcile_design_specs
+from mind.services.design_proposals import DesignProposalService
+from mind.services.design_synthesis import DesignSynthesisService
 from mind.services.designs import DesignService
+from mind.services.visual_validation import VisualValidationService
 
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/projects/{project_id}/designs",
@@ -53,9 +57,41 @@ class DesignRecordResponse(BaseModel):
     name: str
     kind: str
     archived: bool
+    current_revision: int = 1
+    approved_revision: int | None = None
     spec_payload: dict[str, Any]
     created_at: datetime
     updated_at: datetime
+
+
+class DesignRevisionResponse(BaseModel):
+    """Serialized DesignSpec revision."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    design_id: uuid.UUID
+    project_id: uuid.UUID
+    revision: int
+    is_approved: bool
+    change_summary: str
+    spec_payload: dict[str, Any]
+    created_at: datetime
+
+
+class DesignAssetResponse(BaseModel):
+    """Serialized DesignAsset."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    design_id: uuid.UUID
+    project_id: uuid.UUID
+    name: str
+    mime_type: str
+    storage_path: str
+    size_bytes: int
+    created_at: datetime
 
 
 @router.post("", response_model=DesignRecordResponse, status_code=status.HTTP_201_CREATED)
@@ -150,6 +186,75 @@ def delete_design(
         design_id=design_id,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{design_id}/approve", response_model=DesignRecordResponse)
+def approve_design(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    design_id: uuid.UUID,
+    current_user: CurrentUser,
+    session: DbSession,
+    revision: int | None = None,
+) -> DesignRecordResponse:
+    """Approve a DesignSpec revision as authoritative."""
+    record = DesignService(session).approve_design(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        owner_id=current_user.id,
+        design_id=design_id,
+        revision=revision,
+    )
+    return DesignRecordResponse.model_validate(record)
+
+
+@router.get("/{design_id}/revisions", response_model=list[DesignRevisionResponse])
+def list_design_revisions(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    design_id: uuid.UUID,
+    session: DbSession,
+) -> list[DesignRevisionResponse]:
+    """List immutable DesignSpec revisions."""
+    rows = DesignService(session).list_revisions(
+        workspace_id=workspace_id, project_id=project_id, design_id=design_id
+    )
+    return [DesignRevisionResponse.model_validate(r) for r in rows]
+
+
+@router.post("/{design_id}/assets", response_model=DesignAssetResponse, status_code=status.HTTP_201_CREATED)
+async def upload_design_asset(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    design_id: uuid.UUID,
+    session: DbSession,
+    file: UploadFile = File(...),
+) -> DesignAssetResponse:
+    """Persist a design asset durably on disk and in PostgreSQL."""
+    data = await file.read()
+    asset = DesignService(session).save_asset(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        design_id=design_id,
+        name=file.filename or "asset.bin",
+        mime_type=file.content_type or "application/octet-stream",
+        content=data,
+    )
+    return DesignAssetResponse.model_validate(asset)
+
+
+@router.get("/{design_id}/assets", response_model=list[DesignAssetResponse])
+def list_design_assets(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    design_id: uuid.UUID,
+    session: DbSession,
+) -> list[DesignAssetResponse]:
+    """List durable assets for a design."""
+    rows = DesignService(session).list_assets(
+        workspace_id=workspace_id, project_id=project_id, design_id=design_id
+    )
+    return [DesignAssetResponse.model_validate(r) for r in rows]
 
 
 @router.post(
@@ -310,3 +415,103 @@ def rollback_design_proposal(
         decision="rolled_back",
     )
     return IntegrationProposalResponse.model_validate(record)
+
+
+class DesignReconcileRequest(BaseModel):
+    design_ids: list[uuid.UUID] = Field(default_factory=list)
+    controls: dict[str, str] = Field(default_factory=dict)
+
+
+@router.post("/reconcile")
+def reconcile_project_designs(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    payload: DesignReconcileRequest,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Reconcile multiple design sources with explicit precedence and conflict detection."""
+    ctx = DesignService(session).get_project_design_context(
+        workspace_id=workspace_id, project_id=project_id
+    )
+    designs = ctx.get("designs") or []
+    if payload.design_ids:
+        wanted = {str(d) for d in payload.design_ids}
+        designs = [d for d in designs if d["id"] in wanted]
+    return reconcile_design_specs(designs, controls=payload.controls)
+
+
+class DesignSynthesizeRequest(BaseModel):
+    prompt: str = Field(min_length=4, max_length=4000)
+    design_ids: list[uuid.UUID] = Field(default_factory=list)
+    auto_approve: bool = False
+
+
+@router.post("/synthesize")
+def synthesize_design_and_graph(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    payload: DesignSynthesizeRequest,
+    request: Request,
+    current_user: CurrentUser,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Synthesize project-aware DesignSpec + Project Context Graph proposal."""
+    router_obj: StaticRouter | None = getattr(request.app.state, "inference_router", None)
+    return DesignSynthesisService(session, router=router_obj).synthesize(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        owner_id=current_user.id,
+        prompt=payload.prompt,
+        design_ids=payload.design_ids or None,
+        auto_approve=payload.auto_approve,
+    )
+
+
+class DesignValidateRequest(BaseModel):
+    design_id: uuid.UUID
+    observed_tokens: dict[str, str] = Field(default_factory=dict)
+    observed_components: list[str] | None = None
+    observed_routes: list[str] | None = None
+    reference_screenshots: list[dict[str, Any]] = Field(default_factory=list)
+    implementation_screenshots: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@router.post("/validate")
+def validate_design_implementation(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    payload: DesignValidateRequest,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Validate implementation against a DesignSpec revision and store result."""
+    row = VisualValidationService(session).validate_implementation(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        design_id=payload.design_id,
+        observed_tokens=payload.observed_tokens,
+        observed_components=payload.observed_components,
+        observed_routes=payload.observed_routes,
+        reference_screenshots=payload.reference_screenshots,
+        implementation_screenshots=payload.implementation_screenshots,
+    )
+    return {
+        "id": str(row.id),
+        "design_id": str(row.design_id),
+        "design_revision": row.design_revision,
+        "status": row.status,
+        "deviations": row.deviations,
+        "correction_instructions": row.correction_instructions,
+    }
+
+
+@router.get("/{design_id}/proposal")
+def generate_selective_design_proposal(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    design_id: uuid.UUID,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Generate a selective Design-to-Code integration proposal."""
+    return DesignProposalService(session).generate_proposal(
+        workspace_id=workspace_id, project_id=project_id, design_id=design_id
+    )

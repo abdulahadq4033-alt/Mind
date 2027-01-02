@@ -4,8 +4,8 @@ Last updated: 2027-01-02, repaired MCP handoff, workspace_state relational sync,
 
 | Field | Value |
 |---|---|
-| Active phase | MCP Handoff, GitHub Integration & Design Implementation Repair |
-| Active task | Completed end-to-end repair, regression tests, and Mini Expense Tracker verification |
+| Active phase | Universal Design-to-Code Intelligence & Context Graph Synthesis |
+| Active task | Completed DesignSpec V2, migration `0015_design_revisions`, PostgreSQL design/asset/validation persistence, SSRF-hardened adapters, multi-source reconciliation, selective proposals, 29 MCP tools, and AI Design Synthesis |
 | Last completed task | Added `WorkspaceStateSyncService` (`backend/src/mind/services/workspace_sync.py`), wired into `ProjectService.create_project`/`update_project`, backfilled existing projects including `ff9c59e7-c68f-41ec-889f-56bfb575e2da`; fixed style/asset dependency resolution in `analyze.ts` & `integration.ts` and wired `persistImport`/`persistProposal`/`decideProposal` in `open-source-explorer.tsx`; added `list_github_integrations`, `get_github_integration`, `get_design_context` MCP tools and enriched `get_project_context`; added approval-gated proposal preview in `workspace-page.tsx` and richer import metadata in `codebase-import.ts`; persisted Polar.sh design spec and implemented `ItemForm` + Polar.sh UI in `~/Desktop/mini` |
 | Current branch | `feat/frontend-backend-integration` |
 | Latest commit | See `git log -1` on `feat/frontend-backend-integration` |

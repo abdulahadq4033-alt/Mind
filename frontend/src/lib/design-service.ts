@@ -146,9 +146,13 @@ export const designService = {
     return data.result;
   },
 
-  async persistToBackend(userId: string, projectId: string, record: DesignRecord): Promise<{ id: string }> {
+  async persistToBackend(
+    userId: string,
+    projectId: string,
+    record: DesignRecord,
+  ): Promise<{ id: string; current_revision: number }> {
     const workspaceId = await resolveWorkspaceId(userId);
-    return apiRequest<{ id: string }>(
+    return apiRequest<{ id: string; current_revision: number }>(
       `/api/v1/workspaces/${workspaceId}/projects/${projectId}/designs`,
       {
         method: "POST",
@@ -157,6 +161,43 @@ export const designService = {
           kind: record.spec.source.kind,
           spec_payload: record.spec as unknown as Record<string, unknown>,
         },
+      },
+    );
+  },
+
+  async approveInBackend(
+    userId: string,
+    projectId: string,
+    backendDesignId: string,
+  ): Promise<{ id: string; approved_revision: number | null }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest<{ id: string; approved_revision: number | null }>(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/designs/${backendDesignId}/approve`,
+      { method: "POST" },
+    );
+  },
+
+  async synthesize(
+    userId: string,
+    projectId: string,
+    prompt: string,
+    autoApprove = false,
+  ): Promise<{
+    proposal_id: string;
+    proposal_status: string;
+    design_id: string;
+    design_revision: number;
+    graph_revision: number;
+    affected_nodes: string[];
+    proposed_changes: string[];
+    references_used: string[];
+  }> {
+    const workspaceId = await resolveWorkspaceId(userId);
+    return apiRequest(
+      `/api/v1/workspaces/${workspaceId}/projects/${projectId}/designs/synthesize`,
+      {
+        method: "POST",
+        body: { prompt, auto_approve: autoApprove },
       },
     );
   },

@@ -49,6 +49,7 @@ from mind.repositories.projects import ProjectRepository
 from mind.services.actions import ActionService
 from mind.services.context_registry import ContextRegistryService
 from mind.services.context_retrieval import ContextRetrievalService
+from mind.services.design_proposals import DesignProposalService
 from mind.services.designs import DesignService
 from mind.services.graph import GraphReadService
 from mind.services.infrastructure import InfrastructureService
@@ -56,6 +57,7 @@ from mind.services.opensource import OpenSourceService
 from mind.services.project_plan_service import ProjectPlanService
 from mind.services.proposals import ProposalService
 from mind.services.reports import ReportService
+from mind.services.visual_validation import VisualValidationService
 
 logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 logger = logging.getLogger("mind.mcp")
@@ -184,6 +186,49 @@ class GetGithubIntegrationInput(_StrictModel):
 
 class GetDesignContextInput(_StrictModel):
     project_id: uuid.UUID
+
+
+class ListDesignsInput(_StrictModel):
+    project_id: uuid.UUID
+
+
+class GetPageSpecInput(_StrictModel):
+    project_id: uuid.UUID
+    design_id: uuid.UUID | None = None
+    page_id: str | None = Field(default=None, max_length=120)
+
+
+class GetComponentSpecInput(_StrictModel):
+    project_id: uuid.UUID
+    design_id: uuid.UUID | None = None
+    component_id: str | None = Field(default=None, max_length=120)
+
+
+class GetDesignTokensInput(_StrictModel):
+    project_id: uuid.UUID
+    design_id: uuid.UUID | None = None
+
+
+class ListDesignAssetsInput(_StrictModel):
+    project_id: uuid.UUID
+    design_id: uuid.UUID | None = None
+
+
+class GetDesignIntegrationInput(_StrictModel):
+    project_id: uuid.UUID
+    design_id: uuid.UUID | None = None
+
+
+class ReportDesignImplementationInput(_StrictModel):
+    project_id: uuid.UUID
+    design_id: uuid.UUID
+    outcome: Literal["completed", "partial", "blocked"] = "completed"
+    files_changed: list[str] = Field(default_factory=list, max_length=100)
+    pages_implemented: list[str] = Field(default_factory=list, max_length=50)
+    components_implemented: list[str] = Field(default_factory=list, max_length=100)
+    observed_tokens: dict[str, str] = Field(default_factory=dict)
+    deviations: list[str] = Field(default_factory=list, max_length=50)
+    tests: list[ReportTestItemInput] = Field(default_factory=list, max_length=30)
 
 
 def _ok(data: dict[str, Any], revision: int) -> CallToolResult:
@@ -1487,6 +1532,328 @@ def create_mcp_server(
             return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
         except MindError as exc:
             return _map_mind_error(exc)
+
+    def _resolve_target_design(
+        session: Session, ws_id: uuid.UUID, project_id: uuid.UUID, design_id: uuid.UUID | None
+    ) -> tuple[dict[str, Any], int]:
+        ctx = DesignService(session).get_project_design_context(
+            workspace_id=ws_id, project_id=project_id
+        )
+        designs = ctx.get("designs") or []
+        if not designs:
+            raise NotFoundError(
+                "No persisted design records found for this project.",
+                details={"project_id": str(project_id)},
+            )
+        target = designs[0]
+        if design_id is not None:
+            match = next((d for d in designs if d["id"] == str(design_id)), None)
+            if match is None:
+                raise NotFoundError(
+                    "Design record not found in project.",
+                    details={"design_id": str(design_id)},
+                )
+            target = match
+        return target, int(target.get("approved_revision") or target.get("current_revision") or 1)
+
+    @mcp.tool()
+    def list_designs(project_id: str) -> CallToolResult:
+        """List design specifications associated with a project."""
+        try:
+            req = ListDesignsInput.model_validate({"project_id": project_id})
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(req.project_id)
+                assert project is not None
+                rows = DesignService(session).list_designs_for_project(
+                    workspace_id=ws_id, project_id=req.project_id
+                )
+                items = [
+                    {
+                        "id": str(r.id),
+                        "name": r.name,
+                        "kind": r.kind,
+                        "current_revision": int(getattr(r, "current_revision", 1) or 1),
+                        "approved_revision": getattr(r, "approved_revision", None),
+                        "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+                    }
+                    for r in rows[:50]
+                ]
+                _audit_mcp_call(session, project_id=req.project_id, tool_name="list_designs")
+                return _ok({"designs": items, "count": len(items)}, project.current_revision)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_page_specification(
+        project_id: str, design_id: str | None = None, page_id: str | None = None
+    ) -> CallToolResult:
+        """Retrieve bounded page specifications and responsive rules for a design."""
+        try:
+            req = GetPageSpecInput.model_validate(
+                {"project_id": project_id, "design_id": design_id, "page_id": page_id}
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                target, drev = _resolve_target_design(session, ws_id, req.project_id, req.design_id)
+                spec = target["spec"]
+                pages = spec.get("pages") or []
+                if req.page_id:
+                    pages = [
+                        p
+                        for p in pages
+                        if p.get("id") == req.page_id or p.get("name") == req.page_id
+                    ]
+                _audit_mcp_call(
+                    session, project_id=req.project_id, tool_name="get_page_specification"
+                )
+                return _ok(
+                    {
+                        "design_id": target["id"],
+                        "design_revision": drev,
+                        "pages": pages[:20],
+                        "breakpoints": (spec.get("breakpoints") or [])[:10],
+                        "source": spec.get("source"),
+                    },
+                    drev,
+                )
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_component_specification(
+        project_id: str, design_id: str | None = None, component_id: str | None = None
+    ) -> CallToolResult:
+        """Retrieve component specifications, dependencies, and interactions for a design."""
+        try:
+            req = GetComponentSpecInput.model_validate(
+                {
+                    "project_id": project_id,
+                    "design_id": design_id,
+                    "component_id": component_id,
+                }
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                target, drev = _resolve_target_design(session, ws_id, req.project_id, req.design_id)
+                spec = target["spec"]
+                comps = spec.get("components") or []
+                if req.component_id:
+                    comps = [
+                        c
+                        for c in comps
+                        if c.get("id") == req.component_id or c.get("name") == req.component_id
+                    ]
+                _audit_mcp_call(
+                    session, project_id=req.project_id, tool_name="get_component_specification"
+                )
+                return _ok(
+                    {
+                        "design_id": target["id"],
+                        "design_revision": drev,
+                        "components": comps[:40],
+                        "interactions": (spec.get("interactions") or [])[:20],
+                        "source": spec.get("source"),
+                    },
+                    drev,
+                )
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_design_tokens(project_id: str, design_id: str | None = None) -> CallToolResult:
+        """Retrieve approved or normalized design tokens for a project design."""
+        try:
+            req = GetDesignTokensInput.model_validate(
+                {"project_id": project_id, "design_id": design_id}
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                target, drev = _resolve_target_design(session, ws_id, req.project_id, req.design_id)
+                spec = target["spec"]
+                _audit_mcp_call(session, project_id=req.project_id, tool_name="get_design_tokens")
+                return _ok(
+                    {
+                        "design_id": target["id"],
+                        "design_revision": drev,
+                        "tokens": (spec.get("tokens") or [])[:80],
+                        "requirements": spec.get("requirements") or {},
+                        "source": spec.get("source"),
+                    },
+                    drev,
+                )
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def list_design_assets(project_id: str, design_id: str | None = None) -> CallToolResult:
+        """List persisted design assets and retrievable references."""
+        try:
+            req = ListDesignAssetsInput.model_validate(
+                {"project_id": project_id, "design_id": design_id}
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                project = ProjectRepository(session).get_by_id_unscoped(req.project_id)
+                assert project is not None
+                assets = DesignService(session).list_assets(
+                    workspace_id=ws_id, project_id=req.project_id, design_id=req.design_id
+                )
+                _audit_mcp_call(session, project_id=req.project_id, tool_name="list_design_assets")
+                return _ok(
+                    {
+                        "assets": [
+                            {
+                                "id": str(a.id),
+                                "design_id": str(a.design_id),
+                                "name": a.name,
+                                "mime_type": a.mime_type,
+                                "size_bytes": a.size_bytes,
+                                "storage_path": a.storage_path,
+                            }
+                            for a in assets[:50]
+                        ],
+                        "count": len(assets),
+                    },
+                    project.current_revision,
+                )
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def get_design_integration(project_id: str, design_id: str | None = None) -> CallToolResult:
+        """Generate or retrieve selective Design-to-Code integration proposal and provenance."""
+        try:
+            req = GetDesignIntegrationInput.model_validate(
+                {"project_id": project_id, "design_id": design_id}
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                target, drev = _resolve_target_design(session, ws_id, req.project_id, req.design_id)
+                proposal = DesignProposalService(session).generate_proposal(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    design_id=uuid.UUID(target["id"]),
+                )
+                _audit_mcp_call(
+                    session, project_id=req.project_id, tool_name="get_design_integration"
+                )
+                return _ok(proposal, drev)
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.tool()
+    def report_design_implementation(
+        project_id: str,
+        design_id: str,
+        outcome: Literal["completed", "partial", "blocked"] = "completed",
+        files_changed: list[str] | None = None,
+        pages_implemented: list[str] | None = None,
+        components_implemented: list[str] | None = None,
+        observed_tokens: dict[str, str] | None = None,
+        deviations: list[str] | None = None,
+        tests: list[dict[str, Any]] | None = None,
+    ) -> CallToolResult:
+        """Record coding-agent design implementation and run visual/token validation."""
+        try:
+            req = ReportDesignImplementationInput.model_validate(
+                {
+                    "project_id": project_id,
+                    "design_id": design_id,
+                    "outcome": outcome,
+                    "files_changed": files_changed or [],
+                    "pages_implemented": pages_implemented or [],
+                    "components_implemented": components_implemented or [],
+                    "observed_tokens": observed_tokens or {},
+                    "deviations": deviations or [],
+                    "tests": tests or [],
+                }
+            )
+            with factory() as session:
+                ws_id = _resolve_allowed_project(
+                    session, project_id=req.project_id, allowed_project_ids=allow_list
+                )
+                val = VisualValidationService(session).validate_implementation(
+                    workspace_id=ws_id,
+                    project_id=req.project_id,
+                    design_id=req.design_id,
+                    observed_tokens=req.observed_tokens,
+                    observed_components=req.components_implemented,
+                )
+                _audit_mcp_call(
+                    session,
+                    project_id=req.project_id,
+                    tool_name="report_design_implementation",
+                    details={
+                        "design_id": str(req.design_id),
+                        "outcome": req.outcome,
+                        "files_changed": req.files_changed[:20],
+                        "validation_status": val.status,
+                    },
+                )
+                return _ok(
+                    {
+                        "validation_id": str(val.id),
+                        "design_revision": val.design_revision,
+                        "validation_status": val.status,
+                        "deviations": val.deviations,
+                        "correction_instructions": val.correction_instructions,
+                    },
+                    val.design_revision,
+                )
+        except ValidationError as exc:
+            return _err("VALIDATION_ERROR", "Invalid input.", {"errors": exc.errors()})
+        except MindError as exc:
+            return _map_mind_error(exc)
+
+    @mcp.resource("mind://projects/{project_id}/design-contract")
+    def resource_design_contract(project_id: str) -> str:
+        """Reusable coding-agent implementation contract for imported designs."""
+        pid = uuid.UUID(project_id)
+        with factory() as session:
+            _resolve_allowed_project(session, project_id=pid, allowed_project_ids=allow_list)
+        return json.dumps(
+            {
+                "project_id": project_id,
+                "steps": [
+                    "1. Call get_project_context(project_id) and get_design_context(project_id).",
+                    "2. Retrieve tokens (get_design_tokens), pages (get_page_specification), components (get_component_specification), and assets (list_design_assets).",
+                    "3. Retrieve selective integration plan via get_design_integration(project_id) and GitHub code via get_github_integration(project_id).",
+                    "4. Preserve existing backend logic, API contracts, and business functionality.",
+                    "5. Implement responsive layouts and interaction states faithfully.",
+                    "6. Run tests/builds and report via report_design_implementation(project_id, design_id, ...).",
+                ],
+                "prohibitions": [
+                    "Do not replace the requested design with a generic dashboard.",
+                    "Do not ignore supplied typography, spacing, or border tokens.",
+                    "Do not remove existing application functionality.",
+                ],
+            }
+        )
 
     @mcp.resource("mind://projects/{project_id}/overview")
     def resource_project_overview(project_id: str) -> str:

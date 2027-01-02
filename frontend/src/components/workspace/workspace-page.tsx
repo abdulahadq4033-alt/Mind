@@ -28,6 +28,7 @@ import { openSourceService } from "@/lib/opensource-service";
 import { graphService } from "@/lib/graph-service";
 import { harnessService } from "@/lib/harness-service";
 import { intelligenceService } from "@/lib/intelligence-service";
+import { designService } from "@/lib/design-service";
 import { infrastructureService } from "@/lib/infrastructure-service";
 import { projectService } from "@/lib/project-service";
 import { SelectionProvider } from "@/lib/selection-context";
@@ -1536,6 +1537,40 @@ function Workspace({ projectId }: { projectId: string }) {
         ]);
         setPlanPrompt("");
         return;
+      }
+
+      const isDesignOrSynth =
+        /\b(design|landing|scroll|redesign|typography|polar\.sh|screenshot|reference|ui|login page)\b/i.test(
+          prompt,
+        ) && !/^(what|how|why|which|where|explain|list|show)\b|\?$/i.test(prompt);
+
+      if (isDesignOrSynth && userId) {
+        try {
+          const synth = await designService.synthesize(userId, project.id, prompt, false);
+          const refsLine =
+            synth.references_used.length > 0
+              ? ` References used: ${synth.references_used.join(", ")}.`
+              : "";
+          const changesLine =
+            synth.proposed_changes.length > 0
+              ? ` Proposed graph additions: ${synth.proposed_changes.join(", ")}.`
+              : "";
+          const impactLine =
+            synth.affected_nodes.length > 0
+              ? ` Affected nodes: ${synth.affected_nodes.join(", ")}.`
+              : "";
+          setChatMessages((prev) => [
+            ...prev,
+            {
+              id: makeId("msg"),
+              role: "assistant",
+              text: `[Design Synthesis rev ${synth.design_revision}]${refsLine}${changesLine}${impactLine} Proposal ${synth.proposal_id} created (pending approval).`,
+              contextLabel: activeContextLabel,
+            },
+          ]);
+        } catch {
+          // Fall through to standard planning proposal if backend synthesis fails.
+        }
       }
 
       const isQuestion =

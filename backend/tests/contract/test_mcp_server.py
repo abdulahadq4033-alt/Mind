@@ -128,6 +128,13 @@ def test_mcp_tool_surface_and_cross_agent_workflow(
         "list_github_integrations",
         "get_github_integration",
         "get_design_context",
+        "list_designs",
+        "get_page_specification",
+        "get_component_specification",
+        "get_design_tokens",
+        "list_design_assets",
+        "get_design_integration",
+        "report_design_implementation",
     }
 
     prompts = asyncio.run(mcp.list_prompts())

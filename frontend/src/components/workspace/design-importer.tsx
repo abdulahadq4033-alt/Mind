@@ -115,6 +115,8 @@ export function DesignImporter({ project, onApplyDesignIntegration, onRevertDesi
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState(false);
+  const backendDesignIdsRef = useRef<Map<string, string>>(new Map());
+  const proposalBackendIdRef = useRef<string | null>(null);
 
   const [sourceKind, setSourceKind] = useState<DesignImportKind>("image");
   const [textValue, setTextValue] = useState("");
@@ -314,10 +316,12 @@ export function DesignImporter({ project, onApplyDesignIntegration, onRevertDesi
         url: urlValue.trim() || undefined,
       });
       if (record.projectId !== project.id) { setImportError("The imported design does not belong to this project."); return; }
+      const persisted = await designService.persistToBackend(userId, project.id, record);
+      backendDesignIdsRef.current.set(record.id, persisted.id);
       resetImportInput();
       await refreshList();
       await openDesign(record.id);
-      onToast(`Imported design "${record.name}".`);
+      onToast(`Imported and persisted design "${record.name}" (rev ${persisted.current_revision}).`);
     } catch (cause) {
       setImportError(cause instanceof DesignServiceError ? cause.message : cause instanceof Error ? cause.message : "The design could not be imported.");
     } finally {
@@ -387,6 +391,13 @@ export function DesignImporter({ project, onApplyDesignIntegration, onRevertDesi
         ...projectDesignImports.flatMap((entry) => entry.files.map((file) => file.targetPath)),
       ];
       const built = await designService.proposal({ record: active, selection, profile, existingPaths });
+      const persistedProp = await designService.persistProposal(
+        userId,
+        project.id,
+        `${active.spec.source.kind}:${active.name}`,
+        built,
+      );
+      proposalBackendIdRef.current = persistedProp.id;
       setProposal(built);
       setApplyError("");
       setProposalOpen(true);
@@ -404,6 +415,14 @@ export function DesignImporter({ project, onApplyDesignIntegration, onRevertDesi
     try {
       const result = await onApplyDesignIntegration(proposal, active);
       if (!result.ok) { setProposalError(result.note || "The integration could not be applied."); return; }
+      if (proposalBackendIdRef.current) {
+        await designService.decideProposal(userId, project.id, proposalBackendIdRef.current, "approve");
+        proposalBackendIdRef.current = null;
+      }
+      const backendId = backendDesignIdsRef.current.get(active.id);
+      if (backendId) {
+        await designService.approveInBackend(userId, project.id, backendId);
+      }
       setActive({ ...active, integrationStatus: "applied", appliedIntegrationId: proposal.id });
       setProposalOpen(false);
       setProposal(null);

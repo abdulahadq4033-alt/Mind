@@ -220,7 +220,8 @@ def test_workspace_sync_github_design_and_mcp_handoff(pg_factory: sessionmaker[S
         des_body, des_err = _parse_result(des_raw)
         assert not des_err
         assert des_body["data"]["has_design_context"] is True
-        assert des_body["data"]["designs"][0]["spec"]["palette"]["background"] == "#0b0b0d"
+        tokens = des_body["data"]["designs"][0]["spec"]["tokens"]
+        assert any(t["name"] == "background" and t["value"] == "#0b0b0d" for t in tokens)
 
         # 4. Forbidden project access restriction
         other_id = str(uuid.uuid4())

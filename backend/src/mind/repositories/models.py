@@ -446,6 +446,8 @@ class DesignRecordModel(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    current_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    approved_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     spec_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -457,6 +459,72 @@ class DesignRecordModel(Base):
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+
+class DesignRevisionModel(Base):
+    """Immutable versioned snapshot of a DesignSpec."""
+
+    __tablename__ = "design_revisions"
+    __table_args__ = (
+        UniqueConstraint("design_id", "revision", name="uq_design_revisions_design_rev"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    design_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("design_records.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_approved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    change_summary: Mapped[str] = mapped_column(Text, nullable=False, default="Initial import")
+    spec_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class DesignValidationResultModel(Base):
+    """Visual & architectural validation report stored against a DesignSpec revision."""
+
+    __tablename__ = "design_validation_results"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    design_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("design_records.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    design_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    reference_screenshots: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    implementation_screenshots: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    deviations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    correction_instructions: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    report_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
     )
 
 

@@ -68,7 +68,7 @@ docker compose up -d
 - **Infrastructure Workspace**:
   - 2D topology editor with persisted `position_2d` coordinates, single-point-of-failure analysis, and Docker Compose / Nginx / `.env` template generation.
 - **MCP Integration**:
-  - Official Python `mcp` SDK (`FastMCP`) supporting `streamable-http` (in Docker) and `stdio` (local subprocess), exposing 22 tools with bearer-token auth and `MCP_ALLOWED_PROJECT_IDS` allow-listing.
+  - Official Python `mcp` SDK (`FastMCP`) supporting `streamable-http` (in Docker) and `stdio` (local subprocess), exposing 29 tools with bearer-token auth and `MCP_ALLOWED_PROJECT_IDS` allow-listing.
 
 ---
 
@@ -107,7 +107,7 @@ flowchart LR
 | `postgres` | `mind-postgres` | PostgreSQL 17 database (`mind` + `mind_test`) | `127.0.0.1:5433` (private to host) |
 | `migrate` | `mind-migrate` | One-shot `alembic upgrade head` before app startup | None |
 | `backend` | `mind-backend` | FastAPI REST API, GraphRAG, AI Planner, Ingestion | `127.0.0.1:8000` |
-| `mcp` | `mind-mcp` | FastMCP `streamable-http` server (22 tools) | `${MIND_MCP_BIND_IP:-127.0.0.1}:8001` |
+| `mcp` | `mind-mcp` | FastMCP `streamable-http` server (29 tools) | `${MIND_MCP_BIND_IP:-127.0.0.1}:8001` |
 | `frontend` | `mind-frontend` | Next.js 16 standalone web UI + `/api/v1/*` proxy | `0.0.0.0:3000` |
 
 Inside Docker, containers communicate using Compose service names (`postgres:5432`, `http://backend:8000`), while the browser accesses `http://127.0.0.1:3000` (same-origin proxy to `backend`) and `http://127.0.0.1:8000`.
@@ -224,10 +224,10 @@ Add to `.agents/mcp_config.json` (or your client's MCP config):
      }
      ```
 
-### Registered MCP Tools (22)
-- **Read & Retrieval**: `get_project_context`, `retrieve_project_context`, `get_project_plan`, `get_node_context`, `get_context_attachment`, `search_project_context`, `get_implementation_task`, `check_architecture_impact`, `check_tool_requirements`, `list_node_tools`, `list_infrastructure_components`, `get_infrastructure_blueprint`, `get_infrastructure_dependencies`, `generate_infrastructure_config`, `get_intelligence_summary`, `list_github_integrations`, `get_github_integration`, `get_design_context`
+### Registered MCP Tools (29)
+- **Read & Retrieval**: `get_project_context`, `retrieve_project_context`, `get_project_plan`, `get_node_context`, `get_context_attachment`, `search_project_context`, `get_implementation_task`, `check_architecture_impact`, `check_tool_requirements`, `list_node_tools`, `list_infrastructure_components`, `get_infrastructure_blueprint`, `get_infrastructure_dependencies`, `generate_infrastructure_config`, `get_intelligence_summary`, `list_github_integrations`, `get_github_integration`, `get_design_context`, `list_designs`, `get_page_specification`, `get_component_specification`, `get_design_tokens`, `list_design_assets`, `get_design_integration`
 - **Propose (Human Approval Required)**: `propose_architecture_change`, `propose_workspace_action`, `request_context_update`
-- **Report**: `report_implementation_result`
+- **Report**: `report_implementation_result`, `report_design_implementation`
 
 ---
 
