@@ -105,6 +105,16 @@ import {
   toolHint,
 } from "@/components/workspace/workspace-meta";
 
+const PLANNER_SUGGESTIONS = [
+  "Explain the authentication architecture.",
+  "Show all components connected to the API gateway.",
+  "What happens if I replace PostgreSQL with MongoDB?",
+  "Identify missing security controls.",
+  "Add Redis caching between the API gateway and services.",
+  "Recommend improvements to this architecture.",
+  "Generate implementation tasks for the authentication module.",
+];
+
 const ProjectContextGraph = dynamic(
   () =>
     import("@/components/workspace/project-context-graph").then(
@@ -2191,6 +2201,19 @@ function Workspace({ projectId }: { projectId: string }) {
                       </div>
                     )}
                   </div>
+                ))}
+              </div>
+            )}
+            {graphActive && !planBusy && (
+              <div className="mws-planner-suggest" role="group" aria-label="Planner suggestions">
+                {PLANNER_SUGGESTIONS.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => void runSharedAssistant(suggestion)}
+                  >
+                    {suggestion}
+                  </button>
                 ))}
               </div>
             )}

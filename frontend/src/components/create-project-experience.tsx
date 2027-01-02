@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { LocalCodeImport, RepositoryImport } from "@/components/codebase-import";
 import { Icon } from "@/components/icon";
 import { Modal } from "@/components/modal";
 import { PlanProposalView } from "@/components/plan-proposal-view";
@@ -22,7 +23,14 @@ import {
 } from "@/lib/workspaces";
 import type { Project, TemplateId } from "@/lib/types";
 
-type Step = "choose" | "scratch" | "ai" | "planning" | "proposal";
+type Step =
+  | "choose"
+  | "import-code"
+  | "import-repo"
+  | "scratch"
+  | "ai"
+  | "planning"
+  | "proposal";
 
 const CATEGORIES = [
   "Portfolio",
@@ -64,8 +72,18 @@ function stageCopy(step: Step): { title: string; description: string } {
   switch (step) {
     case "choose":
       return {
-        title: "New project",
-        description: "Choose how you want to start.",
+        title: "Bring your codebase",
+        description: "Import a project, understand its architecture, and let Mind help you design what comes next.",
+      };
+    case "import-code":
+      return {
+        title: "Import my code",
+        description: "Start from an existing codebase on this computer.",
+      };
+    case "import-repo":
+      return {
+        title: "Import an open-source repository",
+        description: "Analyze a public GitHub repository and choose what to import.",
       };
     case "scratch":
       return {
@@ -74,7 +92,7 @@ function stageCopy(step: Step): { title: string; description: string } {
       };
     case "ai":
       return {
-        title: "Plan with Mind",
+        title: "Create a new project",
         description: "Describe the system in your own words. Mind proposes workspaces and an architecture you can edit.",
       };
     case "planning":
@@ -301,6 +319,10 @@ export function CreateProjectExperience({
       <button type="button" className="button button-ghost btn-sm" onClick={handleClose}>
         Cancel
       </button>
+    ) : step === "import-code" || step === "import-repo" ? (
+      <button type="button" className="button button-ghost btn-sm" onClick={() => setStep("choose")}>
+        Back to options
+      </button>
     ) : step === "scratch" ? (
       <>
         <button
@@ -335,7 +357,7 @@ export function CreateProjectExperience({
         <button
           type="button"
           className="button button-ghost btn-sm"
-          onClick={() => setStep(initialTemplate === "blank" ? "choose" : "scratch")}
+          onClick={() => setStep("choose")}
         >
           Back
         </button>
@@ -373,19 +395,31 @@ export function CreateProjectExperience({
       onClose={handleClose}
       title={copy.title}
       description={copy.description}
-      size={step === "proposal" ? "xl" : "lg"}
+      size={step === "proposal" ? "xl" : step === "import-code" || step === "import-repo" ? "lg" : "lg"}
       initialFocusRef={step === "scratch" ? scratchNameRef : step === "ai" ? aiPromptRef : undefined}
       footer={footer}
     >
       {step === "choose" && (
         <div className="create-choice">
-          <button type="button" className="create-option" onClick={() => setStep("scratch")}>
+          <button type="button" className="create-option is-import" onClick={() => setStep("import-code")}>
             <span className="create-option-ico" aria-hidden="true">
-              <Icon name="layers" size={20} />
+              <Icon name="folder" size={20} />
             </span>
             <span className="create-option-copy">
-              <strong>Start from scratch</strong>
-              <span>Name your project and open an empty workspace. You add every component yourself.</span>
+              <span className="mono-label">OPTION A · IMPORT</span>
+              <strong>Import my code</strong>
+              <span>Upload a ZIP archive or select a local project folder. Mind detects the languages, frameworks, structure, and components before you approve the graph.</span>
+            </span>
+            <Icon name="arrow-right" size={16} className="create-option-arrow" />
+          </button>
+          <button type="button" className="create-option is-import" onClick={() => setStep("import-repo")}>
+            <span className="create-option-ico" aria-hidden="true">
+              <Icon name="source" size={20} />
+            </span>
+            <span className="create-option-copy">
+              <span className="mono-label">OPTION B · OPEN SOURCE</span>
+              <strong>Import an open-source repository</strong>
+              <span>Enter a GitHub repository URL. Mind identifies the repository, checks its license, and lets you select the parts to import.</span>
             </span>
             <Icon name="arrow-right" size={16} className="create-option-arrow" />
           </button>
@@ -394,12 +428,24 @@ export function CreateProjectExperience({
               <Icon name="spark" size={20} />
             </span>
             <span className="create-option-copy">
-              <span className="mono-label">PLANNING</span>
-              <strong>Use AI to Plan</strong>
-              <span>Describe the system you want. Mind proposes workspaces, an architecture, and references you can edit before creation.</span>
+              <span className="mono-label">OPTION C · NEW PROJECT</span>
+              <strong>Create a new project</strong>
+              <span>Describe the system you want. Mind proposes an architecture, technology stack, components, and initial tasks that you review before creation.</span>
             </span>
             <Icon name="arrow-right" size={16} className="create-option-arrow" />
           </button>
+          {initialTemplate !== "blank" && (
+            <button type="button" className="create-option" onClick={() => setStep("scratch")}>
+              <span className="create-option-ico" aria-hidden="true">
+                <Icon name="layers" size={20} />
+              </span>
+              <span className="create-option-copy">
+                <strong>Use the selected template</strong>
+                <span>Start from a template workspace instead of importing code or planning with Mind.</span>
+              </span>
+              <Icon name="arrow-right" size={16} className="create-option-arrow" />
+            </button>
+          )}
           <p className="create-engine-line">
             <span className="status-square" aria-hidden="true" />
             {status ? `Planner: ${status.label}.` : "Reading planner status…"}{" "}
@@ -408,6 +454,14 @@ export function CreateProjectExperience({
               : status?.note}
           </p>
         </div>
+      )}
+
+      {step === "import-code" && (
+        <LocalCodeImport userId={userId} onCreated={onCreated} />
+      )}
+
+      {step === "import-repo" && (
+        <RepositoryImport userId={userId} onCreated={onCreated} />
       )}
 
       {step === "scratch" && (

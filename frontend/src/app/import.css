@@ -1,0 +1,376 @@
+/* ============================================================
+   MIND — codebase and repository import experience
+   ============================================================ */
+
+.create-option.is-import {
+  border-color: var(--line);
+  background: #0b0b0b;
+}
+
+.create-option.is-import:hover {
+  border-color: rgba(246, 244, 238, 0.42);
+  background: #101010;
+}
+
+.create-option.is-import .create-option-ico {
+  color: var(--paper);
+  border-color: var(--line-strong);
+}
+
+.import-flow,
+.import-review {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.import-flow-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.import-flow-head h3 {
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--paper);
+}
+
+.import-flow-head p {
+  max-width: 68ch;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.import-flow-head .mono-label,
+.import-note-row .mono-label,
+.import-private-state .mono-label {
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  color: var(--dim);
+}
+
+.import-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 30px 20px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 3px;
+  background: #0b0b0b;
+  text-align: center;
+  transition:
+    border-color 0.2s ease,
+    background 0.2s ease;
+}
+
+.import-drop.is-over {
+  border-color: var(--paper);
+  background: #111110;
+}
+
+.import-drop-ico {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--paper);
+}
+
+.import-drop strong {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--paper);
+}
+
+.import-drop > span:not(.import-drop-ico) {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.import-drop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.import-note-row,
+.import-private-state {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: #0a0a0a;
+}
+
+.import-note-row p,
+.import-private-state p {
+  max-width: 72ch;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.import-repo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.import-repo-form .has-error {
+  border-color: rgba(255, 120, 110, 0.5);
+}
+
+.import-repo-submit {
+  align-self: flex-start;
+}
+
+.import-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  position: sticky;
+  bottom: 0;
+  padding-top: 10px;
+  background: linear-gradient(to top, #0a0a0a 70%, transparent);
+}
+
+.import-actions .button {
+  min-height: 38px;
+}
+
+.import-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.import-summary-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: #0c0c0c;
+}
+
+.import-summary-grid .mono-label {
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: var(--dim);
+}
+
+.import-summary-grid strong {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--paper);
+}
+
+.import-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.import-facts > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.import-facts dt {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+  padding-top: 1px;
+}
+
+.import-facts dd {
+  color: #aeada7;
+  overflow-wrap: anywhere;
+}
+
+.import-facts a {
+  color: var(--paper);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.import-tech {
+  margin-top: 0;
+}
+
+.import-detail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.import-detail-row .mono-label {
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: var(--dim);
+}
+
+.import-components {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.import-component {
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: #0c0c0c;
+  transition: border-color 0.2s ease;
+}
+
+.import-component.is-checked {
+  border-color: var(--line-strong);
+}
+
+.import-component label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.import-component input[type="checkbox"] {
+  margin-top: 3px;
+  accent-color: #f6f4ee;
+}
+
+.import-component-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.import-component-main strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--paper);
+}
+
+.import-component-main small {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.import-evidence {
+  color: var(--dim) !important;
+  font-family: var(--font-mono);
+  font-size: 9px !important;
+  overflow-wrap: anywhere;
+}
+
+.import-tag {
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--dim);
+}
+
+.import-tag.is-confirmed {
+  border-color: var(--line-strong);
+  color: var(--paper);
+}
+
+.import-tag.is-uncertain {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.import-empty-line {
+  padding: 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.import-stages .plan-stage.is-failed .plan-stage-marker {
+  border-color: rgba(255, 120, 110, 0.6);
+  color: #f3c9c4;
+}
+
+/* Workspace planner suggestions */
+
+.mws-planner-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.mws-planner-suggest button {
+  padding: 5px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: rgba(12, 14, 18, 0.94);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: #b0afa9;
+  cursor: pointer;
+  transition:
+    border-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.mws-planner-suggest button:hover {
+  border-color: rgba(246, 244, 238, 0.42);
+  color: var(--paper);
+}
+
+@media (max-width: 640px) {
+  .import-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .import-component label {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .import-tag {
+    grid-column: 2 / 3;
+    justify-self: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .import-drop,
+  .import-component,
+  .mws-planner-suggest button {
+    transition: none;
+  }
+}
