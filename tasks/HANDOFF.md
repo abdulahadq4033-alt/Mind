@@ -10,7 +10,7 @@ Last updated: 2026-12-31, implemented NLP project planning, tech stack recommend
 | Current branch | `feat/frontend-backend-integration` |
 | Latest commit | See `git log -1` on `feat/frontend-backend-integration` |
 
-**Workspace redesign — import-first project creation (2027-01-02, uncommitted):**
+**Workspace redesign — import-first project creation (2027-01-02, committed `371877b`, pushed to `feat/frontend-backend-integration` and fast-forwarded to `main`):**
 - Added `frontend/src/lib/codebase-import.ts`: client-side codebase analysis of file names and small manifests (languages, frameworks, frontend/backend, config files, databases, API styles, components, relationships), a dependency-free ZIP reader (`DecompressionStream`), mapping of existing `RepoAnalysis` into import findings, and `createProjectFromImport` which saves real graph nodes/edges/plan/schema through the existing project service.
 - Added `frontend/src/components/codebase-import.tsx`: `LocalCodeImport` (ZIP upload, folder selection, drag-and-drop, staged analysis, review with confirmed/inferred/uncertain tags and component selection) and `RepositoryImport` (GitHub URL validation, branch/commit input, staged analysis via `/api/opensource/analyze`, private-repo access state, analysis-failed state, license/security review).
 - Reworked `CreateProjectExperience` start screen into three options: Import my code, Import an open-source repository, Create a new project (existing AI planning); template scratch path retained when a template is chosen.
