@@ -894,6 +894,33 @@ class HarnessRun(Base):
     )
 
 
+class ProjectPlanVersion(Base):
+    """Persisted version of a project plan, tech stack, and generated workspace definition."""
+
+    __tablename__ = "project_plan_versions"
+    __table_args__ = (
+        UniqueConstraint("project_id", "version", name="uq_project_plan_versions_project_version"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_description: Mapped[str] = mapped_column(Text, nullable=False)
+    change_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    parent_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    plan_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    workspace_definition: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
 class ProjectDocument(Base):
     """Ingested technical or requirements document scoped to a project."""
 

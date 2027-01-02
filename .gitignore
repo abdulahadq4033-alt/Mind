@@ -19,3 +19,7 @@ __pycache__/
 # ML/DL local model binaries and dataset caches
 backend/.mind_models/
 backend/.mind_datasets/
+
+# Logs and JS dependencies
+*.log
+node_modules/

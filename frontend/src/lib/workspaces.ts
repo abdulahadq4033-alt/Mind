@@ -161,6 +161,183 @@ export type ArchitecturePlan = {
   endpoints: EndpointSpec[];
 };
 
+export type DetailedTechAlternative = {
+  name: string;
+  why_not_primary: string;
+  tradeoffs: string[];
+};
+
+export type DetailedTechRecommendation = {
+  id: string;
+  category: string;
+  name: string;
+  role: string;
+  purpose: string;
+  why: string;
+  advantages: string[];
+  limitations: string[];
+  alternatives: DetailedTechAlternative[];
+  compatibility: string[];
+  hosting_cost_implications: string;
+  documentation_url?: string | null;
+  confidence: string;
+  uncertainty_note?: string | null;
+  status: string;
+  replacement_name?: string | null;
+  replaced_from?: string | null;
+};
+
+export type DetailedPlanRoadmapPhase = {
+  id: string;
+  name: string;
+  objective: string;
+  tasks: string[];
+  dependencies: string[];
+  deliverables: string[];
+  acceptance_criteria: string[];
+  risks: string[];
+};
+
+export type DetailedPlanTask = {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  dependencies: string[];
+  priority: string;
+  complexity: string;
+  expected_output: string;
+  completion_criteria: string[];
+  phase_id?: string | null;
+};
+
+export type DetailedPlanDecision = {
+  id: string;
+  title: string;
+  category: string;
+  decision: string;
+  rationale: string;
+  alternatives_considered: string[];
+  status: string;
+};
+
+export type DetailedPlanRisk = {
+  id: string;
+  title: string;
+  description: string;
+  severity: string;
+  category: string;
+  mitigation: string;
+};
+
+export type DetailedPlanQuestion = {
+  question: string;
+  why_it_matters: string;
+  default_assumption?: string | null;
+};
+
+export type DetailedPlan = {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  application_type: string;
+  intent: string;
+  overview: {
+    objective: string;
+    problem: string;
+    target_users: string[];
+    core_functionality: string[];
+    expected_outcome: string;
+  };
+  functional_requirements: Array<{
+    id: string;
+    title: string;
+    description: string;
+    priority: string;
+    source: string;
+    acceptance_criteria: string[];
+    feature?: string | null;
+  }>;
+  non_functional_requirements: Array<{
+    id: string;
+    category: string;
+    requirement: string;
+    rationale: string;
+    priority: string;
+    source: string;
+  }>;
+  features: string[];
+  user_roles: Array<{ name: string; description: string; goals: string[] }>;
+  constraints: string[];
+  complexity: { level: string; score: number; reasons: string[] };
+  architecture_requirements: string[];
+  architecture: {
+    summary: string;
+    nodes: Array<Record<string, unknown>>;
+    edges: Array<{ source: string; target: string; type?: string }>;
+  };
+  database: {
+    entities: Array<{
+      name: string;
+      purpose: string;
+      columns: Array<{
+        name: string;
+        type: string;
+        nullable?: boolean;
+        primary_key?: boolean;
+        unique?: boolean;
+        note?: string;
+      }>;
+      relationships: string[];
+      indexes: string[];
+      constraints: string[];
+    }>;
+    relationships: string[];
+    notes: string[];
+  };
+  api_plan: {
+    style: string;
+    endpoints: Array<{ method: string; path: string; purpose: string; auth?: string }>;
+    notes: string[];
+  };
+  roadmap: DetailedPlanRoadmapPhase[];
+  tasks: DetailedPlanTask[];
+  decisions: DetailedPlanDecision[];
+  risks: DetailedPlanRisk[];
+  assumptions: Array<{ text: string; reason: string }>;
+  open_questions: DetailedPlanQuestion[];
+  ambiguity: {
+    missing_information: string[];
+    follow_up_questions: DetailedPlanQuestion[];
+    assumptions: Array<{ text: string; reason: string }>;
+  };
+  tech_stack: {
+    recommendations: DetailedTechRecommendation[];
+    compatibility: { compatible: boolean; issues: string[]; notes: string[] };
+    decision_history: Array<Record<string, unknown>>;
+  };
+  validation: {
+    valid: boolean;
+    issues: Array<{ code: string; severity: string; message: string; field?: string | null }>;
+    checks_run: string[];
+  };
+  generation_metadata: {
+    engine: string;
+    provider?: string | null;
+    model?: string | null;
+    fallback_reason?: string | null;
+  };
+  workspace_definition?: {
+    name: string;
+    category: string;
+    navigation: string[];
+    agent_responsibilities: string[];
+    integration_requirements: string[];
+    tasks: string[];
+  };
+};
+
 export type PlanningProposal = {
   id: string;
   name: string;
@@ -175,6 +352,7 @@ export type PlanningProposal = {
   research: PlanningResearch;
   createdAt: string;
   lastChange?: string;
+  plan?: DetailedPlan;
 };
 
 export type ProjectPlanning = {
@@ -189,6 +367,7 @@ export type ProjectPlanning = {
   architectureSummary: string;
   approvedAt: string;
   changeLog: string[];
+  plan?: DetailedPlan;
 };
 
 /* ------------------------------------------------------------------ */
@@ -285,6 +464,7 @@ export function proposalFromProject(project: Project): PlanningProposal | null {
     engine: planning.engine,
     research: planning.research,
     createdAt: planning.approvedAt,
+    ...(planning.plan ? { plan: planning.plan } : {}),
   };
 }
 
@@ -328,6 +508,7 @@ export function applyRefinedProposal(
       architectureSummary: proposal.architecture.summary,
       approvedAt: new Date().toISOString(),
       changeLog: [...planning.changeLog, note].slice(-20),
+      ...(proposal.plan ? { plan: proposal.plan } : {}),
     },
   };
 }
@@ -585,6 +766,374 @@ function normalizeResearch(raw: unknown): PlanningResearch {
   };
 }
 
+function recordList<T>(
+  raw: unknown,
+  map: (entry: Record<string, unknown>, index: number) => T | null,
+  max = 80,
+): T[] {
+  if (!Array.isArray(raw)) return [];
+  const out: T[] = [];
+  for (let i = 0; i < raw.length && out.length < max; i += 1) {
+    if (!isRecord(raw[i])) continue;
+    const mapped = map(raw[i], i);
+    if (mapped !== null) out.push(mapped);
+  }
+  return out;
+}
+
+function bool(value: unknown): boolean {
+  return value === true;
+}
+
+function planQuestion(entry: Record<string, unknown>): DetailedPlanQuestion | null {
+  const question = text(entry.question, 500);
+  if (!question) return null;
+  const fallback = text(entry.default_assumption, 500);
+  return {
+    question,
+    why_it_matters: text(entry.why_it_matters, 500),
+    ...(fallback ? { default_assumption: fallback } : {}),
+  };
+}
+
+function normalizeDetailedPlan(raw: unknown): DetailedPlan | undefined {
+  if (!isRecord(raw)) return undefined;
+  const overview = isRecord(raw.overview) ? raw.overview : {};
+  const complexity = isRecord(raw.complexity) ? raw.complexity : {};
+  const architecture = isRecord(raw.architecture) ? raw.architecture : {};
+  const database = isRecord(raw.database) ? raw.database : {};
+  const apiPlan = isRecord(raw.api_plan) ? raw.api_plan : {};
+  const ambiguity = isRecord(raw.ambiguity) ? raw.ambiguity : {};
+  const techStack = isRecord(raw.tech_stack) ? raw.tech_stack : {};
+  const compatibility = isRecord(techStack.compatibility) ? techStack.compatibility : {};
+  const validation = isRecord(raw.validation) ? raw.validation : {};
+  const metadata = isRecord(raw.generation_metadata) ? raw.generation_metadata : {};
+  const workspace = isRecord(raw.workspace_definition) ? raw.workspace_definition : {};
+  const assumptions = recordList<{ text: string; reason: string }>(
+    raw.assumptions,
+    (entry) => {
+      const value = text(entry.text, 600);
+      return value ? { text: value, reason: text(entry.reason, 400) } : null;
+    },
+    20,
+  );
+  const openQuestions = recordList(raw.open_questions, planQuestion, 10);
+  const nodes = Array.isArray(architecture.nodes)
+    ? architecture.nodes.filter(isRecord)
+    : [];
+  const edges = recordList<{ source: string; target: string; type?: string }>(
+    architecture.edges,
+    (entry) => {
+      const source = text(entry.source, 80);
+      const target = text(entry.target, 80);
+      if (!source || !target) return null;
+      const type = text(entry.type, 60);
+      return type ? { source, target, type } : { source, target };
+    },
+    120,
+  );
+  return {
+    id: text(raw.id, 80) || `plan-${Date.now().toString(36)}`,
+    name: text(raw.name, 200),
+    description: text(raw.description, 2000),
+    category: text(raw.category, 80),
+    application_type: text(raw.application_type, 160),
+    intent: text(raw.intent, 120) || "build_application",
+    overview: {
+      objective: text(overview.objective, 1500),
+      problem: text(overview.problem, 1500),
+      target_users: textList(overview.target_users, 20, 300),
+      core_functionality: textList(overview.core_functionality, 30, 400),
+      expected_outcome: text(overview.expected_outcome, 1500),
+    },
+    functional_requirements: recordList(
+      raw.functional_requirements,
+      (entry, index) => {
+        const title = text(entry.title, 240);
+        if (!title) return null;
+        const feature = text(entry.feature, 200);
+        return {
+          id: text(entry.id, 40) || `fr-${index + 1}`,
+          title,
+          description: text(entry.description, 1000),
+          priority: text(entry.priority, 20) || "P1",
+          source: text(entry.source, 30) || "assumed",
+          acceptance_criteria: textList(entry.acceptance_criteria, 12, 400),
+          ...(feature ? { feature } : {}),
+        };
+      },
+      40,
+    ),
+    non_functional_requirements: recordList(
+      raw.non_functional_requirements,
+      (entry, index) => {
+        const requirement = text(entry.requirement, 800);
+        if (!requirement) return null;
+        return {
+          id: text(entry.id, 40) || `nfr-${index + 1}`,
+          category: text(entry.category, 80),
+          requirement,
+          rationale: text(entry.rationale, 600),
+          priority: text(entry.priority, 20) || "P1",
+          source: text(entry.source, 30) || "assumed",
+        };
+      },
+      30,
+    ),
+    features: textList(raw.features, 40, 300),
+    user_roles: recordList(
+      raw.user_roles,
+      (entry) => {
+        const roleName = text(entry.name, 120);
+        if (!roleName) return null;
+        return {
+          name: roleName,
+          description: text(entry.description, 600),
+          goals: textList(entry.goals, 10, 300),
+        };
+      },
+      15,
+    ),
+    constraints: textList(raw.constraints, 25, 400),
+    complexity: {
+      level: text(complexity.level, 30) || "medium",
+      score: number(complexity.score, 0),
+      reasons: textList(complexity.reasons, 12, 400),
+    },
+    architecture_requirements: textList(raw.architecture_requirements, 25, 400),
+    architecture: {
+      summary: text(architecture.summary, 2000),
+      nodes,
+      edges,
+    },
+    database: {
+      entities: recordList(
+        database.entities,
+        (entry) => {
+          const entityName = text(entry.name, 80);
+          if (!entityName) return null;
+          return {
+            name: entityName,
+            purpose: text(entry.purpose, 500),
+            columns: recordList(
+              entry.columns,
+              (column) => {
+                const columnName = text(column.name, 80);
+                if (!columnName) return null;
+                return {
+                  name: columnName,
+                  type: text(column.type, 80),
+                  nullable: bool(column.nullable),
+                  primary_key: bool(column.primary_key),
+                  unique: bool(column.unique),
+                  note: text(column.note, 200),
+                };
+              },
+              40,
+            ),
+            relationships: textList(entry.relationships, 15, 300),
+            indexes: textList(entry.indexes, 15, 200),
+            constraints: textList(entry.constraints, 15, 200),
+          };
+        },
+        40,
+      ),
+      relationships: textList(database.relationships, 30, 300),
+      notes: textList(database.notes, 15, 400),
+    },
+    api_plan: {
+      style: text(apiPlan.style, 60) || "REST",
+      endpoints: recordList(
+        apiPlan.endpoints,
+        (entry) => {
+          const path = text(entry.path, 200);
+          if (!path.startsWith("/")) return null;
+          return {
+            method: text(entry.method, 10).toUpperCase() || "GET",
+            path,
+            purpose: text(entry.purpose, 400),
+            auth: text(entry.auth, 100),
+          };
+        },
+        60,
+      ),
+      notes: textList(apiPlan.notes, 15, 400),
+    },
+    roadmap: recordList(
+      raw.roadmap,
+      (entry, index) => {
+        const phaseName = text(entry.name, 160);
+        if (!phaseName) return null;
+        return {
+          id: text(entry.id, 40) || `phase-${index + 1}`,
+          name: phaseName,
+          objective: text(entry.objective, 800),
+          tasks: textList(entry.tasks, 20, 300),
+          dependencies: textList(entry.dependencies, 10, 60),
+          deliverables: textList(entry.deliverables, 15, 300),
+          acceptance_criteria: textList(entry.acceptance_criteria, 15, 400),
+          risks: textList(entry.risks, 10, 300),
+        };
+      },
+      15,
+    ),
+    tasks: recordList(
+      raw.tasks,
+      (entry, index) => {
+        const title = text(entry.title, 240);
+        if (!title) return null;
+        return {
+          id: text(entry.id, 40) || `task-${index + 1}`,
+          title,
+          description: text(entry.description, 1000),
+          category: text(entry.category, 80),
+          dependencies: textList(entry.dependencies, 15, 60),
+          priority: text(entry.priority, 20) || "P1",
+          complexity: text(entry.complexity, 30) || "medium",
+          expected_output: text(entry.expected_output, 500),
+          completion_criteria: textList(entry.completion_criteria, 12, 400),
+          ...(text(entry.phase_id, 40) ? { phase_id: text(entry.phase_id, 40) } : {}),
+        };
+      },
+      80,
+    ),
+    decisions: recordList(
+      raw.decisions,
+      (entry, index) => {
+        const title = text(entry.title, 240);
+        if (!title) return null;
+        return {
+          id: text(entry.id, 40) || `decision-${index + 1}`,
+          title,
+          category: text(entry.category, 80),
+          decision: text(entry.decision, 800),
+          rationale: text(entry.rationale, 1000),
+          alternatives_considered: textList(entry.alternatives_considered, 12, 200),
+          status: text(entry.status, 40) || "proposed",
+        };
+      },
+      40,
+    ),
+    risks: recordList(
+      raw.risks,
+      (entry, index) => {
+        const title = text(entry.title, 240);
+        if (!title) return null;
+        return {
+          id: text(entry.id, 40) || `risk-${index + 1}`,
+          title,
+          description: text(entry.description, 800),
+          severity: text(entry.severity, 30) || "warning",
+          category: text(entry.category, 80) || "technical",
+          mitigation: text(entry.mitigation, 800),
+        };
+      },
+      25,
+    ),
+    assumptions,
+    open_questions: openQuestions,
+    ambiguity: {
+      missing_information: textList(ambiguity.missing_information, 15, 300),
+      follow_up_questions: recordList(ambiguity.follow_up_questions, planQuestion, 10),
+      assumptions: recordList(
+        ambiguity.assumptions,
+        (entry) => {
+          const value = text(entry.text, 600);
+          return value ? { text: value, reason: text(entry.reason, 400) } : null;
+        },
+        20,
+      ),
+    },
+    tech_stack: {
+      recommendations: recordList(
+        techStack.recommendations,
+        (entry, index) => {
+          const techName = text(entry.name, 120);
+          if (!techName) return null;
+          return {
+            id: text(entry.id, 80) || `tech-${index + 1}`,
+            category: text(entry.category, 60),
+            name: techName,
+            role: text(entry.role, 120),
+            purpose: text(entry.purpose, 600),
+            why: text(entry.why, 1200),
+            advantages: textList(entry.advantages, 15, 300),
+            limitations: textList(entry.limitations, 15, 300),
+            alternatives: recordList(
+              entry.alternatives,
+              (alt) => {
+                const altName = text(alt.name, 120);
+                if (!altName) return null;
+                return {
+                  name: altName,
+                  why_not_primary: text(alt.why_not_primary, 600),
+                  tradeoffs: textList(alt.tradeoffs, 8, 300),
+                };
+              },
+              10,
+            ),
+            compatibility: textList(entry.compatibility, 10, 300),
+            hosting_cost_implications: text(entry.hosting_cost_implications, 800),
+            documentation_url: text(entry.documentation_url, 400) || null,
+            confidence: text(entry.confidence, 20) || "medium",
+            uncertainty_note: text(entry.uncertainty_note, 500) || null,
+            status: text(entry.status, 30) || "recommended",
+            replacement_name: text(entry.replacement_name, 120) || null,
+            replaced_from: text(entry.replaced_from, 120) || null,
+          };
+        },
+        40,
+      ),
+      compatibility: {
+        compatible: compatibility.compatible !== false,
+        issues: textList(compatibility.issues, 20, 500),
+        notes: textList(compatibility.notes, 20, 500),
+      },
+      decision_history: Array.isArray(techStack.decision_history)
+        ? (techStack.decision_history
+            .filter(isRecord)
+            .slice(0, 40) as Array<Record<string, unknown>>)
+        : [],
+    },
+    validation: {
+      valid: validation.valid !== false,
+      issues: recordList(
+        validation.issues,
+        (entry) => {
+          const message = text(entry.message, 600);
+          if (!message) return null;
+          return {
+            code: text(entry.code, 80),
+            severity: text(entry.severity, 30) || "warning",
+            message,
+            ...(text(entry.field, 80) ? { field: text(entry.field, 80) } : {}),
+          };
+        },
+        30,
+      ),
+      checks_run: textList(validation.checks_run, 30, 120),
+    },
+    generation_metadata: {
+      engine: text(metadata.engine, 30) === "model" ? "model" : "deterministic",
+      provider: text(metadata.provider, 80) || null,
+      model: text(metadata.model, 160) || null,
+      fallback_reason: text(metadata.fallback_reason, 600) || null,
+    },
+    ...(text(raw.workspace_definition, 1) || Object.keys(workspace).length > 0
+      ? {
+          workspace_definition: {
+            name: text(workspace.name, 200),
+            category: text(workspace.category, 80),
+            navigation: textList(workspace.navigation, 30, 120),
+            agent_responsibilities: textList(workspace.agent_responsibilities, 30, 300),
+            integration_requirements: textList(workspace.integration_requirements, 30, 300),
+            tasks: textList(workspace.tasks, 60, 300),
+          },
+        }
+      : {}),
+  };
+}
+
 function normalizeEngine(raw: unknown): PlanningEngineInfo {
   const data = isRecord(raw) ? raw : {};
   const mode = text(data.mode, 10) === "model" ? "model" : "local";
@@ -706,6 +1255,9 @@ export function validateProposal(raw: unknown): Result<PlanningProposal> {
       research: normalizeResearch(raw.research),
       createdAt: text(raw.createdAt, 40) || new Date().toISOString(),
       ...(text(raw.lastChange, 400) ? { lastChange: text(raw.lastChange, 400) } : {}),
+      ...(normalizeDetailedPlan(raw.plan)
+        ? { plan: normalizeDetailedPlan(raw.plan) }
+        : {}),
     },
   };
 }

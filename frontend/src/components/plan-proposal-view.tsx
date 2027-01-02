@@ -155,6 +155,11 @@ export function PlanProposalView({
       : "No live sources";
   const nodeNames = new Map(proposal.architecture.nodes.map((node) => [node.id, node.name]));
   const tech = proposal.understanding;
+  const plan = proposal.plan;
+  const activeRecommendations =
+    plan?.tech_stack.recommendations.filter(
+      (rec) => rec.status !== "rejected" && rec.status !== "replaced",
+    ) ?? [];
 
   return (
     <div className="plan-view">
@@ -225,6 +230,117 @@ export function PlanProposalView({
         </section>
       )}
 
+      {plan && (
+        <>
+          <section className="plan-block">
+            <div className="plan-block-head">
+              <h3>Project plan</h3>
+              <span className="mono-label">
+                {plan.application_type || plan.category} · COMPLEXITY {plan.complexity.level.toUpperCase()}
+              </span>
+            </div>
+            <div className="plan-plan-grid">
+              <div>
+                <h4>Objective</h4>
+                <p className="plan-summary">{plan.overview.objective}</p>
+              </div>
+              <div>
+                <h4>Problem being solved</h4>
+                <p className="plan-summary">{plan.overview.problem}</p>
+              </div>
+            </div>
+            {plan.overview.expected_outcome && (
+              <>
+                <h4>Expected outcome</h4>
+                <p className="plan-summary">{plan.overview.expected_outcome}</p>
+              </>
+            )}
+            {plan.user_roles.length > 0 && (
+              <>
+                <h4>User roles</h4>
+                <ul className="plan-deps">
+                  {plan.user_roles.map((role) => (
+                    <li key={role.name}>
+                      <strong>{role.name}</strong>
+                      {role.description ? ` · ${role.description}` : ""}
+                      {role.goals.length > 0 ? ` (${role.goals.join("; ")})` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {plan.constraints.length > 0 && (
+              <>
+                <h4>Technical constraints</h4>
+                <div className="plan-chips">
+                  {plan.constraints.map((constraint) => (
+                    <span key={constraint}>{constraint}</span>
+                  ))}
+                </div>
+              </>
+            )}
+            {plan.complexity.reasons.length > 0 && (
+              <p className="plan-hint plan-complexity-note">
+                Complexity {plan.complexity.level} · {plan.complexity.reasons.join(" ")}
+              </p>
+            )}
+          </section>
+
+          <section className="plan-block">
+            <div className="plan-block-head">
+              <h3>Requirements</h3>
+              <span className="mono-label">
+                {plan.functional_requirements.length} FUNCTIONAL · {plan.non_functional_requirements.length} NON-FUNCTIONAL
+              </span>
+            </div>
+            <div className="plan-grid">
+              <div className="plan-req-list">
+                <h4>Functional requirements</h4>
+                <ul>
+                  {plan.functional_requirements.map((requirement) => (
+                    <li key={requirement.id}>
+                      <div className="plan-req-head">
+                        <strong>{requirement.title}</strong>
+                        <span className="plan-meta">
+                          {requirement.priority} · {requirement.source}
+                        </span>
+                      </div>
+                      {requirement.description && <p>{requirement.description}</p>}
+                      {requirement.acceptance_criteria.length > 0 && (
+                        <ul className="plan-criteria">
+                          {requirement.acceptance_criteria.map((criterion, index) => (
+                            <li key={`${requirement.id}-${index}`}>{criterion}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="plan-req-list">
+                <h4>Non-functional requirements</h4>
+                <ul>
+                  {plan.non_functional_requirements.map((requirement) => (
+                    <li key={requirement.id}>
+                      <div className="plan-req-head">
+                        <strong>{requirement.category}</strong>
+                        <span className="plan-meta">
+                          {requirement.priority} · {requirement.source}
+                        </span>
+                      </div>
+                      <p>{requirement.requirement}</p>
+                      {requirement.rationale && (
+                        <p className="plan-meta">{requirement.rationale}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </section>
+        </>
+      )}
+
       <section className="plan-block">
         <div className="plan-block-head">
           <h3>Understanding</h3>
@@ -284,6 +400,143 @@ export function PlanProposalView({
           </div>
         </div>
       </section>
+
+      {plan && (
+        <>
+          <section className="plan-block">
+            <div className="plan-block-head">
+              <h3>Implementation roadmap</h3>
+              <span className="mono-label">{plan.roadmap.length} PHASES</span>
+            </div>
+            <ol className="plan-roadmap">
+              {plan.roadmap.map((phase, index) => (
+                <li key={phase.id}>
+                  <div className="plan-req-head">
+                    <strong>
+                      {String(index + 1).padStart(2, "0")} · {phase.name}
+                    </strong>
+                    {phase.dependencies.length > 0 && (
+                      <span className="plan-meta">After {phase.dependencies.join(", ")}</span>
+                    )}
+                  </div>
+                  <p>{phase.objective}</p>
+                  {phase.tasks.length > 0 && (
+                    <ul>{phase.tasks.map((taskName, i) => <li key={`${phase.id}-t-${i}`}>{taskName}</li>)}</ul>
+                  )}
+                  {phase.deliverables.length > 0 && (
+                    <p className="plan-meta">Deliverables: {phase.deliverables.join(" · ")}</p>
+                  )}
+                  {phase.acceptance_criteria.length > 0 && (
+                    <p className="plan-meta">
+                      Acceptance: {phase.acceptance_criteria.join(" · ")}
+                    </p>
+                  )}
+                  {phase.risks.length > 0 && (
+                    <p className="plan-meta">Risks: {phase.risks.join(" · ")}</p>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          <section className="plan-block">
+            <div className="plan-block-head">
+              <h3>Engineering tasks</h3>
+              <span className="mono-label">{plan.tasks.length} TASKS</span>
+            </div>
+            <ul className="plan-tasks">
+              {plan.tasks.map((task) => (
+                <li key={task.id}>
+                  <div className="plan-req-head">
+                    <strong>{task.title}</strong>
+                    <span className="plan-meta">
+                      {task.id} · {task.category} · {task.priority} · {task.complexity}
+                    </span>
+                  </div>
+                  {task.description && <p>{task.description}</p>}
+                  {task.dependencies.length > 0 && (
+                    <p className="plan-meta">Depends on: {task.dependencies.join(", ")}</p>
+                  )}
+                  {task.expected_output && (
+                    <p className="plan-meta">Output: {task.expected_output}</p>
+                  )}
+                  {task.completion_criteria.length > 0 && (
+                    <p className="plan-meta">
+                      Done when: {task.completion_criteria.join(" · ")}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="plan-block">
+            <div className="plan-block-head">
+              <h3>Technical decisions, risks &amp; assumptions</h3>
+              <span className="mono-label">
+                {plan.decisions.length} DECISIONS · {plan.risks.length} RISKS
+              </span>
+            </div>
+            {plan.decisions.length > 0 && (
+              <>
+                <h4>Technical decisions</h4>
+                <ul className="plan-deps">
+                  {plan.decisions.map((decision) => (
+                    <li key={decision.id}>
+                      <strong>{decision.title}</strong> · {decision.decision}
+                      {decision.rationale ? ` — ${decision.rationale}` : ""}
+                      {decision.alternatives_considered.length > 0
+                        ? ` (alternatives: ${decision.alternatives_considered.join(", ")})`
+                        : ""}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {plan.risks.length > 0 && (
+              <>
+                <h4>Risks</h4>
+                <ul className="plan-deps">
+                  {plan.risks.map((risk) => (
+                    <li key={risk.id}>
+                      <strong>{risk.title}</strong> ({risk.severity}) — {risk.description}
+                      {risk.mitigation ? ` Mitigation: ${risk.mitigation}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {plan.assumptions.length > 0 && (
+              <>
+                <h4>Disclosed assumptions</h4>
+                <ul className="plan-deps">
+                  {plan.assumptions.map((assumption, index) => (
+                    <li key={`assumption-${index}`}>
+                      {assumption.text}
+                      {assumption.reason ? ` — ${assumption.reason}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {plan.open_questions.length > 0 && (
+              <>
+                <h4>Unresolved questions</h4>
+                <ul className="plan-deps">
+                  {plan.open_questions.map((question, index) => (
+                    <li key={`question-${index}`}>
+                      {question.question}
+                      {question.default_assumption
+                        ? ` Default assumption: ${question.default_assumption}`
+                        : ""}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
+        </>
+      )}
 
       <section className="plan-block">
         <div className="plan-block-head">
@@ -410,20 +663,90 @@ export function PlanProposalView({
 
       <section className="plan-block">
         <div className="plan-block-head">
-          <h3>Suggested technologies</h3>
-          <span className="mono-label">{proposal.technologies.length} CHOICES</span>
+          <h3>Recommended technology stack</h3>
+          <span className="mono-label">
+            {plan ? `${activeRecommendations.length} CHOICES` : `${proposal.technologies.length} CHOICES`}
+          </span>
         </div>
-        <ul className="plan-tech">
-          {proposal.technologies.map((technology) => (
-            <li key={technology.name}>
-              <div>
-                <strong>{technology.name}</strong>
-                <span>{technology.role}</span>
-              </div>
-              <p>{technology.reason}</p>
-            </li>
-          ))}
-        </ul>
+        {plan ? (
+          <>
+            {!plan.tech_stack.compatibility.compatible && (
+              <ul className="plan-alert plan-compat-issues">
+                {plan.tech_stack.compatibility.issues.map((issue, index) => (
+                  <li key={index}>{issue}</li>
+                ))}
+              </ul>
+            )}
+            <ul className="plan-tech plan-tech-detailed">
+              {activeRecommendations.map((rec) => (
+                <li key={rec.id}>
+                  <div>
+                    <strong>{rec.name}</strong>
+                    <span>
+                      {rec.category} · {rec.confidence} confidence
+                    </span>
+                  </div>
+                  <p>{rec.purpose || rec.role}</p>
+                  {rec.why && <p className="plan-tech-why">{rec.why}</p>}
+                  {rec.advantages.length > 0 && (
+                    <p className="plan-meta">Advantages: {rec.advantages.join(" · ")}</p>
+                  )}
+                  {rec.limitations.length > 0 && (
+                    <p className="plan-meta">Limitations: {rec.limitations.join(" · ")}</p>
+                  )}
+                  {rec.alternatives.length > 0 && (
+                    <p className="plan-meta">
+                      Alternatives: {rec.alternatives.map((alt) => alt.name).join(", ")}
+                    </p>
+                  )}
+                  {rec.hosting_cost_implications && (
+                    <p className="plan-meta">Hosting &amp; cost: {rec.hosting_cost_implications}</p>
+                  )}
+                  {rec.uncertainty_note && (
+                    <p className="plan-meta">Uncertainty: {rec.uncertainty_note}</p>
+                  )}
+                  {rec.documentation_url && /^https?:\/\//i.test(rec.documentation_url) && (
+                    <a
+                      className="plan-ref-title plan-tech-doc"
+                      href={rec.documentation_url}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                    >
+                      Official documentation
+                      <Icon name="external" size={12} />
+                    </a>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {plan.tech_stack.decision_history.length > 0 && (
+              <>
+                <h4>Stack decisions</h4>
+                <ul className="plan-deps">
+                  {plan.tech_stack.decision_history.map((decision, index) => (
+                    <li key={index}>
+                      <strong>{String(decision.name ?? "")}</strong> · {String(decision.decision ?? "")}
+                      {decision.replacement_name ? ` → ${String(decision.replacement_name)}` : ""}
+                      {decision.reason ? ` — ${String(decision.reason)}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </>
+        ) : (
+          <ul className="plan-tech">
+            {proposal.technologies.map((technology) => (
+              <li key={technology.name}>
+                <div>
+                  <strong>{technology.name}</strong>
+                  <span>{technology.role}</span>
+                </div>
+                <p>{technology.reason}</p>
+              </li>
+            ))}
+          </ul>
+        )}
         {proposal.dependencies.length > 0 && (
           <>
             <h4>Workspace dependencies</h4>

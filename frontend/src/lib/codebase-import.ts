@@ -1,15 +1,15 @@
-import { deriveSchema } from "@/lib/schema";
-import { projectService } from "@/lib/project-service";
 import type {
   CanvasEdge,
   CanvasNode,
   EndpointSpec,
   NodeType,
-  Project,
-  ProjectPlan,
-  TemplateId,
 } from "@/lib/types";
 import type { RepoAnalysis } from "@/lib/opensource/types";
+import type {
+  PlanningProposal,
+  WorkspaceDefinition,
+  WorkspaceType,
+} from "@/lib/workspaces";
 
 /* ------------------------------------------------------------------ */
 /* Codebase import analysis (client-side, file names + small configs)  */
@@ -689,82 +689,153 @@ function endpointsFromAnalysis(analysis: ImportAnalysis): EndpointSpec[] {
   return [endpoint];
 }
 
-export async function createProjectFromImport(
-  userId: string,
+export function proposalFromImport(
   analysis: ImportAnalysis,
-  overrides: { name?: string; description?: string } = {},
-): Promise<Project> {
+  overrides: { name?: string } = {},
+): PlanningProposal {
   const name = (overrides.name ?? analysis.name).trim() || "Imported project";
+  const sourceLabel =
+    analysis.source === "repository" && analysis.repository
+      ? analysis.repository.fullName
+      : "local codebase";
   const description =
-    overrides.description?.trim() ||
-    (analysis.source === "repository" && analysis.repository
-      ? `Imported from ${analysis.repository.fullName}${analysis.repository.branch ? ` @ ${analysis.repository.branch}` : ""}. ${analysis.repository.description}`.trim()
-      : `Imported from local codebase. ${analysis.fileCount} files analyzed.`);
+    analysis.source === "repository" && analysis.repository
+      ? `Imported from ${analysis.repository.fullName}${analysis.repository.branch ? ` @ ${analysis.repository.branch}` : ""}. ${analysis.repository.description}`.trim().slice(0, 600)
+      : `Imported from local codebase. ${analysis.fileCount} files analyzed.`;
 
   const { nodes, edges } = buildImportNodesAndEdges(analysis);
-  const plan: ProjectPlan = {
-    endpoints: endpointsFromAnalysis(analysis),
-    tables: [],
-    security: analysis.components
-      .filter((component) => component.type === "auth")
-      .map((component) => ({ label: component.name, value: component.description }))
-      .concat(
-        analysis.concerns
-          .filter((concern) => /license|risk|security/i.test(concern))
-          .map((concern) => ({ label: "Review", value: concern })),
-      ),
-    infrastructure: analysis.components
-      .filter((component) => component.type === "infra")
-      .map((component) => ({ label: component.name, value: component.description })),
-    docs: [
+  const endpoints = endpointsFromAnalysis(analysis);
+
+  const workspaces: WorkspaceDefinition[] = [];
+  const addWorkspace = (
+    id: string,
+    workspaceName: string,
+    type: WorkspaceType,
+    workspaceDescription: string,
+    components: ImportAnalysis["components"],
+    facts: Array<{ key: string; value: string }>,
+    sections: WorkspaceDefinition["initialData"]["sections"] = [],
+  ) => {
+    if (workspaces.some((workspace) => workspace.id === id)) return;
+    workspaces.push({
+      id,
+      name: workspaceName,
+      type,
+      description: workspaceDescription.slice(0, 600),
+      initialData: { facts: facts.slice(0, 12), sections, services: [], tasks: [] },
+      requiredComponents: components.map((component) => component.name).slice(0, 24),
+      dependencies: [],
+      relationships: [],
+      configuration: [],
+    });
+  };
+
+  addWorkspace(
+    "architecture",
+    "Architecture",
+    "architecture",
+    `Detected architecture for ${sourceLabel}. Confirmed components come from source files; inferred relationships are marked for review.`,
+    analysis.components,
+    [
+      { key: "Source", value: sourceLabel },
+      { key: "Files", value: String(analysis.fileCount) },
+      { key: "Languages", value: analysis.languages.map((entry) => entry.name).join(", ") || "none detected" },
+      { key: "Frameworks", value: analysis.frameworks.join(", ") || "none detected" },
+    ],
+    [
       {
         id: "import-summary",
         title: "Import analysis",
         body: [
-          `Source: ${analysis.source === "repository" ? analysis.repository?.fullName : "Local codebase"} (${analysis.fileCount} files).`,
-          `Languages: ${analysis.languages.map((entry) => `${entry.name} (${entry.files})`).join(", ") || "none detected"}.`,
-          `Frameworks: ${analysis.frameworks.join(", ") || "none detected"}.`,
-          `Config files: ${analysis.configFiles.join(", ") || "none detected"}.`,
           `Confirmed components: ${analysis.components.filter((component) => component.level === "confirmed").length}. Inferred: ${analysis.components.filter((component) => component.level === "inferred").length}.`,
           ...(analysis.concerns.length ? [`Concerns: ${analysis.concerns.join(" ")}`] : []),
           ...(analysis.uncertain.length ? [`Needs confirmation: ${analysis.uncertain.join(" ")}`] : []),
         ].join("\n"),
+        items: [],
       },
-      ...(analysis.source === "repository" && analysis.repository
-        ? [
-            {
-              id: "license",
-              title: "Repository and license",
-              body: `Repository: ${analysis.repository.url}\nBranch: ${analysis.repository.branch}\nCommit: ${analysis.repository.commitSha}\nLicense: ${analysis.repository.licenseName}${analysis.repository.licenseSpdx ? ` (${analysis.repository.licenseSpdx})` : ""}\nReuse: ${analysis.repository.licenseReuse}`,
-            },
-          ]
-        : []),
     ],
-  };
-  const schema = deriveSchema(plan);
-  const templateId: TemplateId = "blank";
-  const created = await projectService.createProject(userId, {
+  );
+
+  const typeBuckets: Array<{ type: NodeType; workspaceId: string; label: string; workspaceType: WorkspaceType; description: string }> = [
+    { type: "frontend", workspaceId: "frontend", label: "Frontend", workspaceType: "frontend", description: "Detected client-side components and views." },
+    { type: "api", workspaceId: "apis", label: "APIs", workspaceType: "apis", description: "Detected API routes and contracts." },
+    { type: "database", workspaceId: "database", label: "Database", workspaceType: "database", description: "Detected data stores and persistence." },
+    { type: "auth", workspaceId: "auth", label: "Authentication", workspaceType: "auth", description: "Detected identity and access components." },
+    { type: "infra", workspaceId: "infrastructure", label: "Infrastructure", workspaceType: "infrastructure", description: "Detected deployment and runtime configuration." },
+  ];
+  for (const bucket of typeBuckets) {
+    const match = analysis.components.filter((component) => component.type === bucket.type);
+    if (match.length === 0) continue;
+    addWorkspace(
+      bucket.workspaceId,
+      bucket.label,
+      bucket.workspaceType,
+      bucket.description,
+      match,
+      match.map((component) => ({ key: component.name, value: component.description })),
+      bucket.type === "api" && endpoints.length > 0
+        ? [{ id: "endpoints", title: "Detected endpoints", body: "", items: endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path} — ${endpoint.summary}`) }]
+        : [],
+    );
+  }
+  addWorkspace(
+    "security",
+    "Security & review",
+    "security",
+    "Security, license, and confirmation items found during import analysis.",
+    analysis.components.filter((component) => component.type === "auth"),
+    [
+      ...analysis.concerns.map((concern, index) => ({ key: `Concern ${index + 1}`, value: concern })),
+      ...analysis.uncertain.map((item, index) => ({ key: `Confirm ${index + 1}`, value: item })),
+    ].slice(0, 12),
+  );
+
+  return {
+    id: `import-${analysis.source}-${Date.now().toString(36)}`,
     name,
     description,
-    templateId,
     category: analysis.source === "repository" ? "Open-source import" : "Codebase import",
-  });
-  return projectService.saveProject(
-    userId,
-    {
-      ...created,
-      name,
-      description,
-      status: "Active",
-      items: nodes,
-      edges,
-      plan,
-      schema,
-      viewport: undefined,
-      schemaViewport: undefined,
+    understanding: {
+      summary: description,
+      coreFunctionality: analysis.components.map((component) => component.name),
+      functional: analysis.techStack.map((tech) => `${tech.name} (${tech.role}): ${tech.reason}`),
+      nonFunctional: analysis.uncertain,
+      technologies: analysis.techStack.map((tech) => tech.name),
+      data: analysis.components.filter((component) => component.type === "database").map((component) => component.name),
+      integrations: [],
+      security: analysis.concerns.filter((concern) => /license|security|risk/i.test(concern)),
+      infrastructure: analysis.components.filter((component) => component.type === "infra").map((component) => component.name),
+      scalability: [],
+      followUps: analysis.uncertain.slice(0, 4),
     },
-    { activityKind: "architecture" },
-  );
+    workspaces,
+    architecture: {
+      summary: `Initial graph drafted from ${sourceLabel}. Confirm inferred relationships in the review step.`,
+      nodes,
+      edges,
+      tables: [],
+      endpoints,
+    },
+    dependencies: [],
+    technologies: analysis.techStack.map((tech) => ({ name: tech.name, role: tech.role, reason: tech.reason })),
+    engine: {
+      mode: "local",
+      label: analysis.source === "repository" ? "Repository analyzer" : "Local codebase analyzer",
+      note:
+        analysis.source === "repository"
+          ? "Built from the repository analyzer snapshot. No language model was called."
+          : "Built from file names and small manifests in this browser. No language model was called.",
+    },
+    research: {
+      status: "unavailable",
+      summary: "Import analysis does not use live web research.",
+      queries: [],
+      references: [],
+      checkedAt: new Date().toISOString(),
+    },
+    createdAt: new Date().toISOString(),
+    lastChange: `Draft built from ${sourceLabel}.`,
+  };
 }
 
 /* ------------------------------------------------------------------ */

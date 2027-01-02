@@ -31,6 +31,61 @@ class AssembledContext:
     truncated: bool
 
 
+def _json_len(value: dict[str, Any]) -> int:
+    return len(json.dumps(value, separators=(",", ":"), default=str))
+
+
+def _bound_retrieval_summary(
+    summary: dict[str, Any], *, max_chars: int
+) -> tuple[dict[str, Any], int, bool]:
+    """Fit a shared retrieval summary inside the remaining context character budget."""
+    if max_chars <= 0:
+        return {}, 0, True
+    candidate = dict(summary)
+    original_citations = list(summary.get("citations") or [])
+    original_relevance = list(summary.get("relevance") or [])
+    was_truncated = bool(candidate.get("truncated"))
+    candidate["truncated"] = was_truncated
+    while _json_len(candidate) > max_chars and candidate.get("context_text"):
+        excess = _json_len(candidate) - max_chars
+        text = str(candidate["context_text"])
+        keep = max(0, len(text) - max(excess, 48))
+        candidate["context_text"] = text[:keep].rstrip()
+        candidate["truncated"] = True
+        if keep > 0 and (not candidate["context_text"].endswith("[context truncated]")):
+            candidate["context_text"] = (
+                candidate["context_text"][: max(0, keep - 20)].rstrip() + "\n[context truncated]"
+                if keep > 20
+                else ""
+            )
+    if _json_len(candidate) > max_chars:
+        for cit_cap, rel_cap in ((8, 5), (4, 3), (2, 1), (0, 0)):
+            trimmed = dict(candidate)
+            trimmed["citations"] = original_citations[:cit_cap]
+            trimmed["relevance"] = original_relevance[:rel_cap]
+            trimmed["truncated"] = True
+            if _json_len(trimmed) <= max_chars:
+                candidate = trimmed
+                break
+            candidate = trimmed
+    if _json_len(candidate) > max_chars:
+        candidate = {
+            "query": summary.get("query"),
+            "graph_revision": summary.get("graph_revision"),
+            "citations": [],
+            "uncertainty": {
+                "sources_unavailable": [],
+                "missing_information": [],
+                "notes": ["Retrieved context omitted to respect context budget."],
+            },
+            "relevance": [],
+            "context_text": "",
+            "truncated": True,
+            "explanation": "Retrieval detail omitted due to context budget.",
+        }
+    return candidate, _json_len(candidate), bool(candidate.get("truncated")) or was_truncated
+
+
 def assemble_bounded_context(
     *,
     objective: str,
@@ -42,8 +97,10 @@ def assemble_bounded_context(
     edges: set[tuple[str, str, str]],
     pending_proposal_rationales: list[str],
     prior_operations: list[dict[str, Any]],
+    retrieval_summary: dict[str, Any] | None = None,
     max_nodes: int = 30,
     max_chars: int = 6000,
+    max_retrieval_chars: int = 2000,
 ) -> AssembledContext:
     """Assemble relevant, size-bounded project context with provenance."""
     relevant_types = set(capability.required_node_types) | {
@@ -96,7 +153,7 @@ def assemble_bounded_context(
         if src in included_keys and tgt in included_keys
     ][:50]
 
-    payload = {
+    payload: dict[str, Any] = {
         "instruction": objective,
         "capability": capability.name.value,
         "project_name": project_name,
@@ -106,6 +163,38 @@ def assemble_bounded_context(
         "pending_proposals": pending_proposal_rationales[:5],
         "prior_session_operations": prior_operations[-15:],
     }
+
+    if retrieval_summary is not None:
+        available = max(0, min(max_retrieval_chars, max_chars - used_chars))
+        bounded, retrieval_chars, retrieval_truncated = _bound_retrieval_summary(
+            retrieval_summary, max_chars=available
+        )
+        if bounded:
+            payload["retrieval"] = bounded
+            used_chars += retrieval_chars
+            truncated = truncated or retrieval_truncated
+            for citation in (bounded.get("citations") or [])[:12]:
+                if not isinstance(citation, dict):
+                    continue
+                kind = str(citation.get("kind") or "citation")
+                source = str(citation.get("source") or "")
+                if kind == "node" and source.startswith("graph:"):
+                    key = source.split(":", 1)[1]
+                else:
+                    key = source or str(citation.get("id") or "")
+                references.append(
+                    ContextReference(
+                        node_id=str(citation["id"])
+                        if kind == "node" and citation.get("id")
+                        else None,
+                        key=key,
+                        node_type=f"retrieved_{kind}",
+                        source=f"retrieved_{kind}",
+                    )
+                )
+        else:
+            payload["retrieval"] = None
+
     return AssembledContext(
         payload=payload,
         references=references,

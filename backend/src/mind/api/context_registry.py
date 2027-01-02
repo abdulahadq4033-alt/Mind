@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, Field
 
 from mind.api.deps import DbSession, require_owned_workspace
 from mind.services.context_registry import ContextRegistryService
+from mind.services.context_retrieval import ContextRetrievalService
 
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/projects/{project_id}/context",
@@ -42,6 +43,23 @@ class UpdateAttachmentRequest(BaseModel):
     metadata: dict[str, Any] | None = None
     permission_scope: str | None = None
     reason: str = Field(default="Updated attachment")
+
+
+class RetrieveContextRequest(BaseModel):
+    """Payload for shared hybrid GraphRAG context retrieval."""
+
+    query: str = Field(min_length=1, max_length=500)
+    node_types: list[str] | None = Field(default=None, max_length=12)
+    top_k: int = Field(default=8, ge=1, le=20)
+    max_nodes: int = Field(default=20, ge=1, le=50)
+    max_edges: int = Field(default=40, ge=0, le=100)
+    expand_depth: int = Field(default=1, ge=0, le=2)
+    include_code: bool = True
+    include_attachments: bool = True
+    for_agent: bool = False
+    use_reranker: bool | None = None
+    expected_revision: int | None = Field(default=None, ge=0)
+    max_context_chars: int | None = Field(default=None, ge=500, le=50000)
 
 
 def _to_response(att: Any) -> dict[str, Any]:
@@ -197,13 +215,39 @@ def list_attachment_versions(
     }
 
 
+@router.post("/retrieve")
+def retrieve_context(
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    payload: RetrieveContextRequest,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Retrieve ranked, graph-aware project context with provenance and revision."""
+    return ContextRetrievalService(session).retrieve(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        query=payload.query,
+        top_k=payload.top_k,
+        max_nodes=payload.max_nodes,
+        max_edges=payload.max_edges,
+        expand_depth=payload.expand_depth,
+        node_types=payload.node_types,
+        include_code=payload.include_code,
+        include_attachments=payload.include_attachments,
+        for_agent=payload.for_agent,
+        use_reranker=payload.use_reranker,
+        expected_revision=payload.expected_revision,
+        max_context_chars=payload.max_context_chars,
+    )
+
+
 @router.get("/search")
 def search_context(
     workspace_id: uuid.UUID,
     project_id: uuid.UUID,
     session: DbSession,
-    q: str = Query(min_length=1),
-    node_id: uuid.UUID | None = Query(default=None),
+    q: Annotated[str, Query(min_length=1)],
+    node_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> dict[str, Any]:
     """Search project context attachments."""
     return ContextRegistryService(session).search_project_context(

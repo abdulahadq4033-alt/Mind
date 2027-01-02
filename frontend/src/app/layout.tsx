@@ -11,6 +11,7 @@ import "./graph.css";
 import "./opensource.css";
 import "./designs.css";
 import "./import.css";
+import "./polar.css";
 
 const instrument = Instrument_Sans({
   subsets: ["latin"],

@@ -55,6 +55,7 @@ export async function bootstrapAiWorkspace(
       architectureSummary: clean.architecture.summary,
       approvedAt: now,
       changeLog: ["Workspace created from an approved Mind proposal."],
+      ...(clean.plan ? { plan: clean.plan } : {}),
     };
     const saved = await projectService.saveProject(
       userId,

@@ -6,15 +6,18 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from mind.domain.errors import InvalidStateError, NotFoundError, ValidationFailedError
+from mind.domain.errors import InvalidStateError, MindError, NotFoundError, ValidationFailedError
 from mind.inference.routing import StaticRouter
 from mind.ingestion.converter import IngestedDocument, convert_document_to_markdown
-from mind.intelligence.retrieval import SemanticRetrievalService
 from mind.planning.capabilities import CapabilityName, select_capabilities
 from mind.planning.orchestrator import PlanningOrchestrator
-from mind.repositories.models import ArchitectureFinding, PlanningSession, Project
+from mind.repositories.models import PlanningSession, Project
 from mind.repositories.planning_sessions import PlanningSessionRepository
 from mind.repositories.projects import ProjectRepository
+from mind.services.context_retrieval import (
+    ContextRetrievalService,
+    summarize_retrieval_for_prompt,
+)
 
 
 class PlanningHarnessService:
@@ -53,22 +56,42 @@ class PlanningHarnessService:
 
         intel_log: list[dict[str, object]] = []
         try:
-            hits = SemanticRetrievalService(self._session).search(
+            retrieval = ContextRetrievalService(self._session).retrieve(
                 workspace_id=workspace_id,
                 project_id=project.id,
-                query=cleaned_obj[:300],
+                query=cleaned_obj[:500],
                 top_k=5,
-                use_reranker=False,
+                max_nodes=15,
+                expand_depth=1,
+                for_agent=True,
+                expected_revision=project.current_revision,
             )
-            if hits.get("results"):
+            has_results = bool(
+                retrieval["nodes"]
+                or retrieval["edges"]
+                or retrieval["attachments"]
+                or retrieval["documents"]
+                or retrieval["code_chunks"]
+            )
+            if has_results:
+                summary = summarize_retrieval_for_prompt(
+                    retrieval, max_chars=2000, max_citations=16, max_relevance_items=8
+                )
                 intel_log.append(
                     {
                         "step": "project_intelligence_retrieval",
-                        "total_indexed_chunks": hits.get("total_indexed_chunks", 0),
-                        "top_files": [r["file_path"] for r in hits["results"][:5]],
+                        "query": retrieval["query"],
+                        "graph_revision": retrieval["graph_revision"],
+                        "node_ids": retrieval["node_ids"][:15],
+                        "edge_ids": retrieval["edge_ids"][:20],
+                        "citations": summary["citations"],
+                        "relevance": summary["relevance"],
+                        "uncertainty": summary["uncertainty"],
+                        "truncated": summary["truncated"],
                     }
                 )
-        except Exception:
+        except MindError:
+            # Retrieval is advisory context for planning; session creation remains available.
             pass
 
         planning_session = PlanningSession(

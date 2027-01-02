@@ -3,7 +3,7 @@
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, inspect, pool, text
 
 import mind.repositories.models  # noqa: F401
 from mind.config import get_settings
@@ -15,6 +15,25 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+
+# The Supabase baseline SQL creates the schema through this revision without
+# Alembic version tracking. Stamp it so later migrations can apply safely.
+_LEGACY_BASELINE_REVISION = "0005_ose_designs_flows"
+
+
+def _stamp_legacy_baseline(connection) -> None:
+    """Adopt an unversioned Supabase baseline database into Alembic history."""
+    tables = set(inspect(connection).get_table_names())
+    if "alembic_version" in tables or "projects" not in tables:
+        return
+    connection.execute(
+        text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+    )
+    connection.execute(
+        text("INSERT INTO alembic_version (version_num) VALUES (:revision)"),
+        {"revision": _LEGACY_BASELINE_REVISION},
+    )
+    connection.commit()
 
 
 def get_url() -> str:
@@ -46,6 +65,7 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        _stamp_legacy_baseline(connection)
         context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():

@@ -16,6 +16,7 @@ from mind.services.architecture_engine import (
     ArchitectureValidatorService,
 )
 from mind.services.project_classifier import ProjectClassification, ProjectClassifierService
+from mind.services.project_plan_builder import ProjectPlanBuilderService
 
 _REFERENCE_REPOSITORIES: dict[str, list[dict[str, Any]]] = {
     "database_application": [
@@ -190,42 +191,35 @@ class WorkspaceResearchService:
         project_name: str = "New Project",
         enable_live_github: bool = True,
     ) -> dict[str, Any]:
-        """Run full Phase 1+2 pipeline: classify -> research -> generate -> validate."""
+        """Run full pipeline: classify -> research -> plan -> validate -> workspace."""
         classification = self._classifier.classify(description, name=project_name)
         research_result = self.research(classification, enable_live_github=enable_live_github)
-        raw_arch = self._generator.generate(classification, project_name=project_name)
-        validated_arch, validation = self._validator.validate_and_revise(raw_arch, classification)
-
-        nodes_payload = [
-            {
-                "key": n.key,
-                "node_type": n.node_type,
-                "category": n.category,
-                "title": n.title,
-                "description": n.description,
-                "position_3d": n.position_3d,
-                "dimensions_3d": n.dimensions_3d,
-                "recommended_tools": n.recommended_tools,
-                "validation_requirements": n.validation_requirements,
-            }
-            for n in validated_arch["nodes"]
-        ]
-
+        builder = ProjectPlanBuilderService()
+        plan = builder.build_plan(
+            description=description,
+            name=project_name,
+            classification=classification,
+            repository_references=list(research_result["references"]),
+        )
+        nodes_payload = [node.model_dump() for node in plan.architecture.nodes]
+        edges_payload = [edge.model_dump() for edge in plan.architecture.edges]
         return {
-            "workspace_type": classification.project_category,
+            "workspace_type": plan.category,
             "classification": classification.to_dict(),
             "layout_configuration": {
                 "mode": "3d_layered_graph",
                 "spacing": 80,
             },
             "nodes": nodes_payload,
-            "dependencies": validated_arch["edges"],
+            "dependencies": edges_payload,
             "repository_references": research_result["references"],
-            "implementation_order": [n["key"] for n in nodes_payload],
+            "implementation_order": [node["key"] for node in nodes_payload],
+            "plan": plan.model_dump(mode="json"),
+            "workspace_definition": plan.workspace_definition.model_dump(mode="json"),
             "validation": {
-                "valid": validation.valid,
-                "issues": validation.issues,
-                "pruned_keys": validation.pruned_keys,
+                "valid": plan.validation.valid,
+                "issues": [issue.message for issue in plan.validation.issues],
+                "pruned_keys": [],
             },
             "research_provenance": {
                 "queries": research_result["queries"],
